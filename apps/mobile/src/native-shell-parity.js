@@ -57,7 +57,8 @@ export function createNativeShell(root,actions){
   const locked=current?.locked||current?.coreLocked||current?.readOnly,linked=actions.links?.()||[];
   for(const [label,value]of [['标题',current?.title||'—'],['位置',bookName+(current?.customFolderPath?' / '+current.customFolderPath:'')],['状态',locked?'锁定':'可编辑'],['双向链接',linked.length?linked.map(v=>v.title).join('、'):'暂无'],['属性',`类型：${current?.canvas?'白板相册':'正文'} · 字数 ${current?.markdown?.length||0}`]])details.append(el('dt',label),el('dd',value));
   const remove=row('移入回收站','trash',()=>actions.trashDocument(()=>d.close()));
-  d.append(details,favoriteRow(d,detailsMenu),lockRow(d),row('历史版本','history',()=>{d.close();actions.history();}),row('关闭文档','close',()=>closeCurrent(d)),remove);
+  const share=row('分享文档','share',()=>{d.close();actions.shareDocument();});share.disabled=!current;
+  d.append(details,share,favoriteRow(d,detailsMenu),lockRow(d),row('历史版本','history',()=>{d.close();actions.history();}),row('关闭文档','close',()=>closeCurrent(d)),remove);
  }
  function search(){const d=dialog('快速搜索'),input=el('input',undefined,{'aria-label':'搜索当前笔记本',placeholder:'搜索当前笔记本'}),list=el('div',undefined,{'data-user-content':''});const refresh=()=>{list.replaceChildren();for(const doc of actions.documents().filter(v=>(v.title+' '+v.markdown).includes(input.value)))list.append(row(doc.title,'doc',()=>{d.close();actions.selectDocument(doc.id);}));};d.append(input,list);input.oninput=refresh;refresh();input.focus();}
  function tabsMenu(){const d=dialog('签页'),grid=el('div',undefined,{class:'m3-tab-grid'});for(const [id,doc]of tabs){const card=el('section',undefined,{class:'m3-tab-card'}),open=el('button',undefined,{type:'button'});open.append(el('b',doc.title),el('p',doc.canvas?'白板只读相册':(doc.markdown||'').slice(0,55)));open.onclick=()=>{d.close();actions.selectDocument(id);};card.append(button('关闭 '+doc.title,'close',()=>{if(actions.closeDocument(id)===false)return;tabs.delete(id);card.remove();}),open);grid.append(card);}if(!tabs.size)grid.append(el('p','尚无打开的签页'));d.append(grid);}
@@ -95,7 +96,20 @@ export function createNativeShell(root,actions){
   for(const [id,label,icon]of [['chat','文档对话','chat'],['outline','文档大纲','doc'],['nutstore','坚果云同步','cloud']]){const option=row(label,icon,()=>id==='nutstore'?openService('坚果云'):showPlugin(id));option.classList.toggle('active',id===key);options.append(option);}
   const pill=button('切换插件',key==='chat'?'chat':'doc',()=>{options.hidden=!options.hidden;switcher.classList.toggle('expanded',!options.hidden);pill.setAttribute('aria-expanded',String(!options.hidden));pill.lastElementChild.outerHTML=shellIcon(options.hidden?'expand':'collapse');},{class:'m4-plugin-pill','aria-expanded':'false'});pill.append(el('b',key==='outline'?'文档大纲':'文档对话'));pill.insertAdjacentHTML('beforeend',shellIcon('expand'));switcher.append(options,pill);foot.append(switcher);plugin.append(header,body,foot);plugin.hidden=shade.hidden=false;if(key==='chat')actions.mountChat?.(body,chatContext());
  }
- let gesture;content.onpointerdown=e=>{if(e.target.closest('button,input,textarea,[contenteditable=true]'))return;gesture={x:e.clientX,y:e.clientY};};content.onpointerup=e=>{if(!gesture)return;const dx=e.clientX-gesture.x,dy=e.clientY-gesture.y;gesture=null;if(Math.abs(dx)>65&&Math.abs(dy)<60)dx<0?showDirectory():showPlugin(pluginChoice);};
+ let gesture,swipedCard;
+ content.onpointerdown=e=>{
+  gesture=null;swipedCard=null;
+  const card=e.target.closest('.mobile-album-card');
+  if(e.isPrimary===false||e.target.closest('dialog,a,input,select,textarea,audio,video,[contenteditable=true]')||(!card&&e.target.closest('button')))return;
+  gesture={id:e.pointerId,x:e.clientX,y:e.clientY,card};
+ };
+ content.onpointercancel=()=>{gesture=null;};
+ content.onpointerup=e=>{
+  if(gesture?.id!==e.pointerId)return;
+  const {x,y,card}=gesture,dx=e.clientX-x,dy=e.clientY-y;gesture=null;
+  if(Math.abs(dx)>65&&Math.abs(dx)>1.6*Math.abs(dy)){swipedCard=card;dx>0?showDirectory():showPlugin(pluginChoice);}
+ };
+ content.addEventListener('click',e=>{if(e.detail&&swipedCard?.contains(e.target)){e.stopPropagation();e.preventDefault();swipedCard=null;}},true);
  root.onkeydown=e=>{if(e.key==='Escape'&&!e.isComposing&&e.keyCode!==229&&!root.querySelector('dialog[open]'))closePanel();};
  return {content,notice,tree,select,addBook,mode,services,closePanel,showDirectory,button,row,renderBooks,
   update({document,notebook,notebookId,editing,total,isFavorite}){const previousContext=chatContext();if(bookId&&bookId!==notebookId)tabs.clear();bookId=notebookId;current=document;favorite=!!isFavorite;bookName=notebook||'神思';name.textContent=bookName;count.textContent=`当前笔记本共 ${total} 个文档（含白板）`;if(document)tabs.set(document.id,document);mode.disabled=!document||!!(document.locked||document.coreLocked||document.readOnly);mode.innerHTML=shellIcon(editing?'read':'edit');mode.setAttribute('aria-label',editing?'保存并阅读':'编辑');mode.title=mode.getAttribute('aria-label');if(!plugin.hidden&&previousContext!==chatContext())showPlugin(pluginChoice);}

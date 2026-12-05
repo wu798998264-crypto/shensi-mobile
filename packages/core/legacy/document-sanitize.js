@@ -62,8 +62,7 @@ const safeInlineColorStyle = (value = "") => {
 };
 
 const normalizedAttributeValue = (tag, name, value) => {
-  const allowed = new Set([...(TAG_ATTRIBUTES[tag] ?? []), ...GLOBAL_ATTRIBUTES]);
-  if (name.startsWith("on") || name === "srcdoc" || name === "src" || !allowed.has(name)) return null;
+  if (name.startsWith("on") || name === "srcdoc" || name === "src" || !(GLOBAL_ATTRIBUTES.has(name) || TAG_ATTRIBUTES[tag]?.has(name))) return null;
   if (name === "style") {
     if (tag === "IMG") {
       const width = value.split(';').map(part => part.trim()).map(part => part.match(/^width\s*:\s*(\d{1,3}(?:\.\d{1,2})?)%$/i)).find(Boolean)?.[1];
@@ -103,8 +102,7 @@ const normalizedAttributeValue = (tag, name, value) => {
   return value;
 };
 
-const sanitizeElement = (element, documentRef) => {
-  for (const child of Array.from(element.children)) sanitizeElement(child, documentRef);
+const sanitizeElement = (element) => {
   const tag = element.tagName;
   if (!ALLOWED_TAGS.has(tag)) {
     element.replaceWith(...Array.from(element.childNodes));
@@ -120,11 +118,22 @@ const sanitizeElement = (element, documentRef) => {
   if (tag === "A" && element.hasAttribute("href")) element.setAttribute("rel", "noreferrer");
 };
 
-const sanitizeWithDom = (html = "", documentRef = globalThis.document) => {
+export const sanitizedDocumentTemplate = (html = "", documentRef = globalThis.document) => {
   const template = documentRef.createElement("template");
   template.innerHTML = String(html ?? "");
-  for (const child of Array.from(template.content.children)) sanitizeElement(child, documentRef);
-  return template.innerHTML;
+  sanitizeDocumentFragment(template.content);
+  return template;
+};
+
+// Used on an inert copy of the editor. Never clean the live editing tree:
+// doing so would alter native undo, selections and hydrated media.
+export const sanitizeDocumentFragment = (fragment) => {
+  if (fragment?.nodeType !== 11) throw new TypeError("Expected a detached document fragment");
+  // A static reverse traversal still cleans children before unwrapping their
+  // parent, without per-element child arrays or a depth-limited JS call stack.
+  const elements = fragment.querySelectorAll("*");
+  for (let index = elements.length - 1; index >= 0; index--) sanitizeElement(elements[index]);
+  return fragment;
 };
 
 export const decodeAttributeEntities = (value = "") => String(value)
@@ -214,6 +223,11 @@ export function documentHtmlReferences(html = "") {
 
 const sanitizeWithoutDom = (html = "") => {
   const source = String(html ?? "");
+  // Dense rich text repeats the same tags thousands of times. Memoize only
+  // exact tokens within this call; unique/large attributes remain bounded and
+  // still take the original validation path. Malformed tokens are never cached.
+  const tags = new Map();
+  const remember = (token, safe) => { if (tags.size < 128 && token.length <= 512) tags.set(token, safe);return safe; };
   let output = "";
   let cursor = 0;
   while (cursor < source.length) {
@@ -228,6 +242,8 @@ const sanitizeWithoutDom = (html = "") => {
     const tagEnd = tagEndIndex(source, tagStart);
     if (tagEnd < 0) return `${output}&lt;${source.slice(tagStart + 1)}`;
     const token = source.slice(tagStart, tagEnd + 1);
+    const cached = tags.get(token);
+    if (cached !== undefined) { output += cached;cursor = tagEnd + 1;continue; }
     const parsed = token.match(/^<\s*(\/?)\s*([A-Za-z][A-Za-z0-9:-]*)\b([\s\S]*?)>$/);
     if (!parsed) {
       output += "&lt;";
@@ -237,22 +253,22 @@ const sanitizeWithoutDom = (html = "") => {
     const closing = Boolean(parsed[1]);
     const tag = parsed[2].toUpperCase();
     cursor = tagEnd + 1;
-    if (!ALLOWED_TAGS.has(tag)) continue;
+    if (!ALLOWED_TAGS.has(tag)) { remember(token, "");continue; }
     const tagName = tag.toLowerCase();
     if (closing) {
-      if (!VOID_TAGS.has(tag)) output += `</${tagName}>`;
+      output += remember(token, VOID_TAGS.has(tag) ? "" : `</${tagName}>`);
       continue;
     }
     const attributes = parseSafeAttributes(tag, parsed[3]);
     if (tag === "A" && attributes.has("href")) attributes.set("rel", "noreferrer");
     const serializedAttributes = [...attributes.entries()]
       .map(([name, value]) => ` ${name}="${escapeAttributeValue(value)}"`).join("");
-    output += `<${tagName}${serializedAttributes}>`;
+    output += remember(token, `<${tagName}${serializedAttributes}>`);
   }
   return output;
 };
 
 export const sanitizeDocumentHtml = (html = "") => {
-  if (globalThis.document?.createElement) return sanitizeWithDom(html, globalThis.document);
+  if (globalThis.document?.createElement) return sanitizedDocumentTemplate(html, globalThis.document).innerHTML;
   return sanitizeWithoutDom(html);
 };

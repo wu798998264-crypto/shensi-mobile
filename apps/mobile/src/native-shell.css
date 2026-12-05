@@ -132,16 +132,26 @@ html,body{height:100%;margin:0;overflow:hidden;background:#fafaf8}
 .native-approved .mobile-album-fullscreen{max-height:100dvh;padding-bottom:0}
 .native-approved .mobile-album-fullscreen>header{padding-top:calc(16px + var(--mobile-safe-top))}
 .native-approved .mobile-album-fullscreen>section{padding-bottom:calc(20px + var(--mobile-safe-bottom))}
+.native-approved .mobile-album-fullscreen>.album-viewport{display:flex;align-items:center;justify-content:flex-start;overflow-x:hidden;overflow-y:auto;touch-action:none;overscroll-behavior:contain;padding:12px}
+.album-layer{margin:auto 0;width:100%;max-width:100%;text-align:center}
+.album-layer article,.album-layer textarea{text-align:start}
+.album-layer .mobile-album-media{max-height:calc(100dvh - var(--mobile-safe-top) - var(--mobile-safe-bottom) - 165px);vertical-align:middle}
+.native-approved .mobile-album-fullscreen .album-navigation{display:flex;align-items:center;justify-content:space-evenly;gap:3px;flex:none;border-top:1px solid var(--m-line);padding:6px 4px calc(6px + var(--mobile-safe-bottom))}
+.native-approved .album-navigation button{min-height:44px;padding:0 8px;border:0;background:transparent;color:var(--m-ink);font:inherit;font-size:13px}
+.album-navigation small{white-space:nowrap;color:var(--m-muted);font-variant-numeric:tabular-nums}
+.album-navigation button:disabled{opacity:.4}
+.native-approved .mobile-album-fullscreen [hidden]{display:none}
 .native-approved .m3-nav{bottom:calc(26px + var(--mobile-safe-bottom))}
 .native-approved .notice[popover]{bottom:calc(90px + var(--mobile-safe-bottom))}
 .notebook-picker{position:relative;flex:1;min-width:0;z-index:2}
 .native-approved .notebook-picker-button{width:100%;min-height:36px;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border:1px solid var(--m-line);border-radius:8px;background:var(--m-panel);color:var(--m-ink);font-size:12px}
 .notebook-picker-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.notebook-picker-button svg{width:16px;height:16px}
 .notebook-options{position:absolute;top:calc(100% + 6px);left:0;right:0;max-height:55dvh;overflow:auto;padding:6px;background:var(--m-panel);color:var(--m-ink);border:1px solid var(--m-line);border-radius:12px;box-shadow:0 8px 25px #0003}
-.notebook-option{position:relative;border-bottom:1px solid var(--m-line);min-height:72px;padding-top:28px}
-.native-approved .notebook-option-name{display:block;width:100%;font-size:13px;min-height:40px;padding:6px;text-align:left;background:transparent;border:0;color:inherit;overflow-wrap:anywhere}
+.native-approved .document-content{touch-action:pan-y pinch-zoom}
+.notebook-option{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;border-bottom:1px solid var(--m-line)}
+.native-approved .notebook-option-name{display:block;min-width:0;font-size:13px;min-height:44px;padding:6px;text-align:left;background:transparent;border:0;color:inherit;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .notebook-option-name[aria-current=true]{font-weight:700;color:var(--m-accent)}
-.notebook-option-tools{position:absolute;right:0;top:0;display:flex}.native-approved .notebook-option-tools button{width:32px;height:32px;min-height:32px;display:grid;place-items:center;padding:7px;border:0;background:transparent;color:var(--m-muted)}
+.notebook-option-tools{display:flex}.native-approved .notebook-option-tools button{width:40px;height:44px;min-height:44px;display:grid;place-items:center;padding:7px;border:0;background:transparent;color:var(--m-muted)}
 .notebook-option-tools svg{width:17px;height:17px}.native-approved .notebook-options>.m7-menu-row{font-size:12px;padding:12px 5px;gap:5px}
 .mobile-chat-history{flex:1;min-height:30px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}.native-approved .mobile-chat-history .chat-message{border:1px solid var(--m-line);border-radius:12px;padding:12px;color:var(--m-ink)}.chat-message.user{background:var(--m-panel)}
 .native-approved .mobile-chat-input{min-height:90px;width:100%;border:1px solid var(--m-line);border-radius:12px;padding:12px;background:var(--m-panel);color:var(--m-ink);resize:vertical;font:inherit}

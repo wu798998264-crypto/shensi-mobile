@@ -4,7 +4,7 @@ on:
     inputs:
       source_run:
         description: Android debug build run ID
-        required: true
+        required: false
       apk_sha256:
         description: SHA-256 of delivered APK
         required: true
@@ -17,6 +17,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/download-artifact@v4
+        if: inputs.source_run != ''
         with:
           name: shensi-mobile-foundation
           run-id: ${{ inputs.source_run }}
@@ -30,6 +31,10 @@ jobs:
           set -euo pipefail
           mkdir -p evidence
           apk=received/apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk
+          if [[ ! -f "$apk" ]]; then
+            mkdir -p "$(dirname "$apk")"
+            curl -fLsS --retry 3 https://github.com/wu798998264-crypto/shensi-notes-mobile/releases/download/v0.0.14-test.14/Shensi-Notes-Android-0.0.14-test.14.apk -o "$apk"
+          fi
           [[ "$APK_SHA256" =~ ^[a-fA-F0-9]{64}$ ]]
           echo "$APK_SHA256  $apk" | sha256sum -c -
           export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
@@ -55,7 +60,10 @@ jobs:
           for n in {1..120}; do [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ] && break; sleep 2; done
           test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
           adb shell wm dismiss-keyguard
-          adb install "$apk"
+          previous="$RUNNER_TEMP/previous.apk"
+          curl -fLsS --retry 3 https://github.com/wu798998264-crypto/shensi-notes-mobile/releases/download/v0.0.13-test.13/Shensi-Notes-Android-0.0.13-test.13.apk -o "$previous"
+          echo "b32289cc8023fb8ab34937bfb2802987d003dfe3d77adee5a182f8ecf3132eb4  $previous" | sha256sum -c -
+          adb install "$previous"
           id=studio.hexing.shensi.mobile.test
           activity=$(adb shell cmd package resolve-activity --brief "$id" | tail -1 | tr -d '\r')
           adb shell am start -W -n "$activity"
@@ -92,11 +100,28 @@ jobs:
           control committed '新建文档'
           control notebook Ink
           adb shell am force-stop "$id"
+          adb install -r "$apk"
+          adb shell dumpsys package "$id" | grep -F 'versionCode=14'
           adb shell am start -W -n "$activity" | tee evidence/relaunch.txt
           sleep 12
           test -n "$(adb shell pidof "$id" | tr -d '\r')"
           adb exec-out screencap -p > evidence/android-reopened.png
           control reopened Ink
+          control new-document '新建文档' tap
+          control create '创建'
+          adb shell input text Touch14
+          control new-title Touch14
+          control commit '创建' tap
+          control document Touch14
+          control details '文档详情与状态' tap
+          control share '分享文档' tap
+          for n in {1..12}; do
+            adb shell dumpsys activity activities | grep -iE 'mResumedActivity|topResumedActivity' > evidence/share-activity.txt || true
+            if grep -iE 'ChooserActivity|IntentResolver' evidence/share-activity.txt; then break; fi
+            sleep 1
+          done
+          grep -iE 'ChooserActivity|IntentResolver' evidence/share-activity.txt
+          adb exec-out screencap -p > evidence/android-share.png
       - uses: actions/upload-artifact@v4
         if: always()
         with:

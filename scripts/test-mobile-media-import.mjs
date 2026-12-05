@@ -18,6 +18,15 @@ for(const input of [{name:'../escape.png',size:1},{name:'evil.html',size:1},{nam
 const original=await readFile('fixtures/p0/representative-v1/assets/pixel.png'),large=Buffer.concat([original,Buffer.alloc(MEDIA_CHUNK_BYTES*2,29)]);
 files=[new File([large],'原图.png'),new File(['# 真实文本\n换行与中文'],'笔记.md')];const result=await upload();assert.equal(result.count,2);row=await docs.load('book');assert.equal(row.state.documents.board.canvas.nodes.length,2);assert.equal(row.state.histories.board.length,2);assert(!rows.get('book').value.includes('base64'));
 const node=row.state.documents.board.canvas.nodes[0];assert.deepEqual(await readFile(join(root,node.localMedia.id)),large);assert.equal(node.localMedia.sha256,createHash('sha256').update(large).digest('hex'));media=createMobileMediaStore(root);assert.deepEqual(await media.receipt(node.localMedia.id),node.localMedia);pass('多分块实际落盘不覆盖前块，SHA256/长度一致；正文只存引用，前后历史与重开素材回读通过');
+const exportsReceived=[];transport.exportFile=async payload=>{exportsReceived.push(payload);return {cancelled:true};};
+for(const action of ['download','share']){
+ assert((await importer.exportFile({action,node,state:row.state})).cancelled);
+ assert.deepEqual(exportsReceived.at(-1),{action,id:node.localMedia.id});
+ await importer.exportFile({action,name:'本章.md',text:'第一行\n第二行'});
+ assert.deepEqual(exportsReceived.at(-1),{action,name:'本章.md',text:'第一行\n第二行'});
+}
+assert.throws(()=>importer.exportFile({action:'share',node:{file:'unmanaged'},state:row.state}));
+pass('下载和分享传递已校验的媒体身份或完整 UTF-8 文稿，保留系统取消回执');
 const session=await media.begin({name:'bad.png',bytes:8});await assert.rejects(media.write({id:session.id,offset:0,base64:Buffer.from('<script>').toString('base64')}),/扩展名/);await media.abort({id:session.id});await assert.rejects(stat(join(root,session.id+'.part')));
 const part=await media.begin({name:'short.png',bytes:original.length+1});await media.write({id:part.id,offset:0,base64:original.toString('base64')});await assert.rejects(media.write({id:part.id,offset:0,base64:original.toString('base64')}),/顺序/);await assert.rejects(media.finish({id:part.id}),/完整/);await media.abort({id:part.id});await assert.rejects(media.receipt('../escape'));
 pass('伪装格式、空文件/超限、乱序重复块、未完整提交、任意路径均拒绝；仅清理已知未完成临时文件');

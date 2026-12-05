@@ -1,6 +1,13 @@
 package studio.hexing.shensi.mobile;
 
 import android.util.Base64;
+import android.app.Activity;
+import android.content.ClipData;
+import android.content.Intent;
+import android.net.Uri;
+import androidx.activity.result.ActivityResult;
+import androidx.core.content.FileProvider;
+import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
@@ -8,6 +15,7 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.OutputStream;
 import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -100,6 +108,62 @@ public class ShensiMediaPlugin extends ShensiLocalPlugin {
     }
     @PluginMethod public synchronized void describe(PluginCall call){
         if(!trusted(call))return;try{call.resolve(verified(call.getString("id")));}catch(Exception e){reject(call,e);}
+    }
+    private String exportName(String name,String fallback){
+        String clean=name==null?"":name.replaceAll("[/\\\\:*?\"<>|\\p{Cntrl}]","_").trim();
+        return clean.isEmpty()||clean.equals(".")||clean.equals("..")?fallback:clean;
+    }
+    @PluginMethod public void exportFile(PluginCall call){
+        if(!trusted(call))return;
+        try{
+            String action=call.getString("action"),id=call.getString("id"),name,mime;
+            File source=null;
+            if(id!=null){
+                JSObject r=receipt(id);source=file(id);name=exportName(r.getString("name"),id);mime=r.getString("mime");
+            }else{
+                if(call.getString("text")==null)throw new Exception("没有可导出的内容");
+                name=exportName(call.getString("name"),"文档.txt");mime=name.endsWith(".canvas")?"application/json":"text/plain";
+            }
+            if("download".equals(action)){
+                Intent save=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType(mime).putExtra(Intent.EXTRA_TITLE,name);
+                startActivityForResult(call,save,"savedExport");return;
+            }
+            if(!"share".equals(action))throw new Exception("无效导出操作");
+            if(source==null){
+                File dir=new File(getContext().getCacheDir(),"exports");
+                if(!dir.isDirectory()&&!dir.mkdirs())throw new Exception("无法暂存分享文件");
+                File[] previous=dir.listFiles();if(previous!=null)for(File f:previous)
+                    if(f.isFile()&&f.lastModified()<System.currentTimeMillis()-86400000L)f.delete();
+                String suffix=name.endsWith(".canvas")?".canvas":name.endsWith(".md")?".md":".txt";
+                source=File.createTempFile("note-",suffix,dir);
+                try(FileOutputStream stream=new FileOutputStream(source)){stream.write(call.getString("text").getBytes(StandardCharsets.UTF_8));}
+            }
+            Uri uri=FileProvider.getUriForFile(getContext(),getContext().getPackageName()+".fileprovider",source,name);
+            Intent send=new Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM,uri)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            send.setClipData(ClipData.newUri(getContext().getContentResolver(),name,uri));
+            getActivity().startActivity(Intent.createChooser(send,null));call.resolve();
+        }catch(Exception e){reject(call,e);}
+    }
+    @ActivityCallback private void savedExport(PluginCall call,ActivityResult result){
+        if(call==null)return;
+        if(result.getResultCode()!=Activity.RESULT_OK){JSObject out=new JSObject();out.put("cancelled",true);call.resolve(out);return;}
+        getBridge().execute(()->{
+            try{
+                Uri target=result.getData()==null?null:result.getData().getData();
+                if(target==null||!"content".equals(target.getScheme()))throw new Exception("未收到系统保存位置");
+                try(OutputStream out=getContext().getContentResolver().openOutputStream(target,"wt")){
+                    if(out==null)throw new Exception("无法写入选择的位置");
+                    String id=call.getString("id");
+                    if(id==null)out.write(call.getString("text").getBytes(StandardCharsets.UTF_8));
+                    else try(FileInputStream in=new FileInputStream(file(id))){
+                        byte[] buf=new byte[65536];int n;while((n=in.read(buf))!=-1)out.write(buf,0,n);
+                    }
+                }
+                call.resolve();
+            }catch(Exception e){reject(call,e);}
+        });
     }
     @PluginMethod public synchronized void read(PluginCall call){
         if(!trusted(call))return;try{String id=call.getString("id");JSObject meta=receipt(id);long offset=number(call,"offset"),length=number(call,"length");if(!meta.getString("sha256").equals(call.getString("sha256"))||offset<0||length<1||length>CHUNK||offset>meta.getLong("bytes")-length)throw new Exception("附件读取范围或摘要不符");byte[] bytes=new byte[(int)length];try(RandomAccessFile f=new RandomAccessFile(file(id),"r")){f.seek(offset);f.readFully(bytes);}JSObject out=new JSObject();out.put("id",id);out.put("offset",offset);out.put("bytes",length);out.put("sha256",meta.getString("sha256"));out.put("base64",Base64.encodeToString(bytes,Base64.NO_WRAP));call.resolve(out);}catch(Exception e){reject(call,e);}

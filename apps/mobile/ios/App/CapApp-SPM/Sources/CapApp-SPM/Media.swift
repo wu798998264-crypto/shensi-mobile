@@ -1,6 +1,7 @@
 import Capacitor
 import CryptoKit
 import Foundation
+import UIKit
 
 private struct MediaRecord: Codable {
     var id: String, name: String, kind: String, mime: String, sha256: String
@@ -8,9 +9,11 @@ private struct MediaRecord: Codable {
     var receipt: [String: Any] { ["id":id,"name":name,"kind":kind,"mime":mime,"bytes":bytes,"sha256":sha256] }
 }
 private struct ImportJob { var record: MediaRecord, dir: URL, offset = 0 }
-@objc(MediaPlugin) class MediaPlugin: LocalPlugin, CAPBridgedPlugin {
+@objc(MediaPlugin) class MediaPlugin: LocalPlugin, CAPBridgedPlugin, UIDocumentPickerDelegate {
     let identifier = "MediaPlugin", jsName = "ShensiMedia"
-    let pluginMethods: [CAPPluginMethod] = ["begin","write","finish","abort","resolve","describe","read"].map(shensiBridgeMethod)
+    let pluginMethods: [CAPPluginMethod] = ["begin","write","finish","abort","resolve","describe","read","exportFile"].map(shensiBridgeMethod)
+    private var exportCall: CAPPluginCall?
+    private var exportFolder: URL?
     private let chunk = 256 * 1024
     private var jobs: [String: ImportJob] = [:]
     private let formats = ["png":"image/png","jpg":"image/jpeg","jpeg":"image/jpeg","gif":"image/gif","webp":"image/webp","mp4":"video/mp4","mov":"video/quicktime","webm":"video/webm","mp3":"audio/mpeg","m4a":"audio/mp4","wav":"audio/wav","ogg":"audio/ogg"]
@@ -117,6 +120,57 @@ private struct ImportJob { var record: MediaRecord, dir: URL, offset = 0 }
     @objc func describe(_ call: CAPPluginCall) {
         perform(call) { try self.load(call.getString("id") ?? "", verify:true).receipt }
     }
+    @objc func exportFile(_ call: CAPPluginCall) {
+        authorize(call) {
+            guard self.exportCall == nil, let action = call.getString("action"),
+                  ["download","share"].contains(action) else { call.reject("请先完成当前导出或分享"); return }
+            self.exportCall = call
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            self.exportFolder = dir
+            fileQueue.async {
+                do {
+                    let fm = FileManager.default
+                    try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+                    let record = try call.getString("id").map { try self.load($0) }
+                    let name = record?.name ?? call.getString("name") ?? "文档.txt"
+                    let cleaned = name.components(separatedBy: CharacterSet(charactersIn:"/\\:").union(.controlCharacters)).joined(separator:"_")
+                    let ext = (cleaned as NSString).pathExtension
+                    let suffix = !ext.isEmpty && ext.utf8.count <= 12 ? "." + ext : ""
+                    var stem = suffix.isEmpty ? cleaned : (cleaned as NSString).deletingPathExtension
+                    while stem.utf8.count > 200 { stem.removeLast() }
+                    if stem.trimmingCharacters(in: CharacterSet(charactersIn:". ")).isEmpty { stem = "文档" }
+                    let file = dir.appendingPathComponent(stem + suffix)
+                    if let r = record {
+                        let source = try self.destination(r.id).appendingPathComponent(r.id)
+                        do { try fm.linkItem(at: source, to: file) } catch { try fm.copyItem(at:source,to:file) }
+                    } else if let text = call.getString("text") {
+                        try Data(text.utf8).write(to:file, options:.atomic)
+                    } else { throw self.invalid }
+                    DispatchQueue.main.async {
+                        guard let host = self.bridge?.viewController, host.viewIfLoaded?.window != nil, host.presentedViewController == nil
+                        else { self.finishExport(error:"请关闭其他系统窗口后重试"); return }
+                        if action == "download" {
+                            let picker = UIDocumentPickerViewController(forExporting:[file], asCopy:true)
+                            picker.delegate = self; host.present(picker,animated:true)
+                        } else {
+                            let sheet = UIActivityViewController(activityItems:[file],applicationActivities:nil)
+                            sheet.popoverPresentationController?.sourceView = host.view
+                            sheet.popoverPresentationController?.sourceRect = CGRect(x:host.view.bounds.midX,y:host.view.bounds.midY,width:1,height:1)
+                            sheet.completionWithItemsHandler = { _,done,_,error in self.finishExport(cancelled:!done,error:error?.localizedDescription) }
+                            host.present(sheet,animated:true)
+                        }
+                    }
+                } catch { DispatchQueue.main.async { self.finishExport(error:"无法准备导出文件") } }
+            }
+        }
+    }
+    private func finishExport(cancelled:Bool = false,error:String? = nil) {
+        if let folder = exportFolder { try? FileManager.default.removeItem(at:folder) }
+        let call = exportCall; exportFolder = nil; exportCall = nil
+        if let error = error { call?.reject(error) } else { call?.resolve(["cancelled":cancelled]) }
+    }
+    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { finishExport(cancelled:true) }
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls:[URL]) { finishExport(cancelled:urls.isEmpty) }
     @objc func read(_ call: CAPPluginCall) {
         perform(call) {
             let item = try self.load(call.getString("id") ?? "")

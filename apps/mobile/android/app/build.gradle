@@ -8,8 +8,8 @@ android {
         applicationId "studio.hexing.shensi.mobile"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 13
-        versionName approvedPreview ? "0.0.13-preview.13" : "0.0.13-test.13"
+        versionCode 14
+        versionName approvedPreview ? "0.0.14-preview.14" : "0.0.14-test.14"
         resValue "string", "build_app_name", approvedPreview ? "神思·界面预览" : "神思"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {

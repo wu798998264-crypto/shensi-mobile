@@ -1,10 +1,22 @@
 import {renderMarkdown} from '../../../packages/mobile/rich-text.mjs';
 import {mobileShellIcon as icon} from './shell-icons.js';
+import {bindAlbumGestures} from './album-gestures.js';
 const el=(tag,text)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e;};
 // Desktop uploads use type=file + kind, generated cards use type=image/video/audio.
-export const whiteboardCardKind=node=>['image','video','audio'].includes(node.type)?node.type:node.type==='file'&&['image','video','audio'].includes(node.kind)?node.kind:node.type==='text'?'text':'unsupported';
+export function whiteboardCardKind(node){
+ if(['text','image','video','audio'].includes(node.type))return node.type;
+ if(node.type==='file'){
+  const mediaKind=node.kind||node.localMedia?.kind;
+  if(['image','video','audio'].includes(mediaKind))return mediaKind;
+  const ext=String(node.file||node.attachment?.relativePath||'').split('.').pop().toLowerCase();
+  if(['png','jpg','jpeg','gif','webp'].includes(ext))return 'image';
+  if(['mp4','mov','webm'].includes(ext))return 'video';
+  if(['mp3','m4a','ogg','wav'].includes(ext))return 'audio';
+ }
+ return 'unsupported';
+}
 const kind=whiteboardCardKind;
-export function mountWhiteboardAlbum(root,{document:doc,readOnly=false,resolveMedia,saveText,onError}){
+export function mountWhiteboardAlbum(root,{document:doc,readOnly=false,resolveMedia,exportCard,saveText,onError}){
  const nodes=doc.canvas?.nodes||[],album=el('section'),filters=el('nav'),grid=el('section');album.className='m3-album mobile-board-album';filters.className='mobile-album-filters m3-filters';filters.setAttribute('aria-label','白板素材分类');grid.className='mobile-album m3-album-grid';
  album.append(el('small','同步白板 · 素材相册'),el('h2',doc.title||'白板'),filters,grid);root.append(album);
  const hint=el('p','点击卡片全屏查看；文本可编辑。媒体预览以本机已同步附件为准。');hint.className='hint';album.append(hint);
@@ -19,13 +31,57 @@ export function mountWhiteboardAlbum(root,{document:doc,readOnly=false,resolveMe
   target.src=await resolveMedia(node);return target;
  }
  function button(label,key,fn){const b=el('button');b.type='button';b.setAttribute('aria-label',label);b.title=label;b.innerHTML=icon(key);b.onclick=fn;return b;}
- async function preview(node){
-  const d=el('dialog'),head=el('header'),body=el('section'),controls=el('div'),type=kind(node);d.className='mobile-album-fullscreen';d.setAttribute('aria-label','白板卡片全屏预览');head.className='m5-viewer-head';body.className='m5-viewer-content';head.append(el('strong',node.name||({text:'文本卡片',image:'图片卡片',video:'视频卡片',audio:'音频卡片'})[type]));
-  let editing=false,busy=false,input;
-  const close=button('关闭预览','close',()=>{if(editing){onError(Error('请先切换预览保存文本卡片。'));return;}d.close();});
-  const draw=async()=>{body.replaceChildren();if(type==='text'){const article=el('article');article.innerHTML=renderMarkdown(node.text||'');body.append(article);}else{const player=await media(node,true);const failed=()=>{if(body.querySelector('.mobile-media-error'))return;const message=el('p',player.error?.code===4?'当前设备不支持此媒体编码，原文件已保留。视频可使用 H.264 编码的 MP4 或 WebM。':'媒体暂时无法读取或解码，原文件已保留，请重新打开重试。');message.className='hint mobile-media-error';message.setAttribute('role','alert');body.append(message);};player.addEventListener('error',failed);body.append(player);if(player.error)failed();if(type!=='image')await player.play().catch(()=>{if(player.error)failed();});}};
-  if(type==='text'&&!readOnly){const toggle=button('编辑文本卡片','edit',async()=>{if(busy)return;if(!editing){input=el('textarea');input.setAttribute('aria-label','文本卡片正文');input.value=node.text||'';body.replaceChildren(input);editing=true;toggle.innerHTML=icon('read');toggle.setAttribute('aria-label','保存并预览文本卡片');input.focus();return;}busy=true;toggle.disabled=true;try{await saveText(node.id,input.value);node.text=input.value;editing=false;await draw();toggle.innerHTML=icon('edit');toggle.setAttribute('aria-label','编辑文本卡片');render();}catch(e){onError(e);}finally{busy=false;toggle.disabled=false;}});controls.append(toggle);}
-  controls.append(close);head.append(controls);d.append(head,body);d.oncancel=e=>{if(editing||busy){e.preventDefault();onError(Error('请先保存文本卡片。'));}};d.addEventListener('close',()=>{d.querySelectorAll('video,audio').forEach(p=>{p.pause();p.removeAttribute('src');p.load();});d.remove();});root.append(d);d.showModal();try{await draw();}catch(error){body.append(el('p',error.message));}
+ function preview(first){
+  const pages=nodes.filter(n=>active==='all'||kind(n)===active);
+  let index=pages.indexOf(first),editing=false,busy=false,revision=0,input;
+  const d=el('dialog'),head=el('header'),title=el('strong'),controls=el('div'),body=el('section'),layer=el('div'),footer=el('footer'),count=el('small');
+  d.className='mobile-album-fullscreen';d.setAttribute('aria-label','白板卡片全屏预览');
+  body.className='album-viewport';layer.className='album-layer';footer.className='album-navigation';
+  const guarded=()=>{if(editing)onError(Error('请先保存文本卡片。'));return editing||busy;};
+  function turn(delta){const next=index+delta;if(guarded()||next<0||next>=pages.length)return;index=next;draw();}
+  const reset=bindAlbumGestures(body,layer,turn);
+  const action=(label,fn)=>{const b=el('button',label);b.type='button';b.onclick=fn;return b;};
+  const prev=action('上一张',()=>turn(-1)),next=action('下一张',()=>turn(1));
+  const download=action('下载',()=>send('download')),share=action('转发',()=>send('share'));
+  const edit=button('编辑文本卡片','edit',toggleEdit);
+  function refresh(){
+   edit.hidden=kind(pages[index])!=='text'||readOnly;edit.disabled=busy;
+   edit.innerHTML=icon(editing?'read':'edit');edit.title=editing?'保存并预览文本卡片':'编辑文本卡片';edit.setAttribute('aria-label',edit.title);
+   prev.disabled=editing||busy||index===0;next.disabled=editing||busy||index===pages.length-1;
+   share.disabled=download.disabled=editing||busy||kind(pages[index])==='unsupported';
+   count.textContent=(index+1)+' / '+pages.length;
+  }
+  async function send(action){
+   if(guarded())return;busy=true;refresh();
+   try{await exportCard(pages[index],action);}catch(error){onError(error);}finally{busy=false;refresh();}
+  }
+  async function toggleEdit(){
+   if(busy)return;
+   const node=pages[index];
+   if(!editing){
+    reset();editing=true;input=el('textarea');input.setAttribute('aria-label','文本卡片正文');input.value=node.text||'';
+    layer.replaceChildren(input);refresh();input.focus();return;
+   }
+   busy=true;input.readOnly=true;refresh();
+   try{await saveText(node.id,input.value);node.text=input.value;editing=false;render();draw();}
+   catch(error){onError(error);}finally{input.readOnly=false;busy=false;refresh();}
+  }
+  function stopMedia(){for(const p of layer.querySelectorAll('video,audio')){p.pause();p.removeAttribute('src');p.load();}}
+  async function draw(){
+   const request=++revision,node=pages[index],type=kind(node);
+   stopMedia();layer.replaceChildren();reset();refresh();
+   title.textContent=node.name||({text:'文本卡片',image:'图片卡片',video:'视频卡片',audio:'音频卡片'})[type]||'卡片';
+   if(type==='text'){const article=el('article');article.innerHTML=renderMarkdown(node.text||'');layer.append(article);return;}
+   try{
+    const player=await media(node,true);if(request!==revision||!d.open)return;
+    player.addEventListener('error',()=>{if(request!==revision||!d.open||layer.querySelector('.mobile-media-error'))return;const msg=el('p','当前设备无法读取或解码此媒体，可下载原文件。');msg.className='hint mobile-media-error';msg.setAttribute('role','alert');layer.append(msg);});
+    layer.append(player);if(type!=='image')await player.play().catch(()=>{});
+   }catch(error){if(request===revision&&d.open)layer.append(el('p',error.message));}
+  }
+  controls.append(edit,button('关闭预览','close',()=>{if(!guarded())d.close();}));head.append(title,controls);
+  body.append(layer);footer.append(prev,count,next,download,share);d.append(head,body,footer);
+  d.oncancel=e=>{if(guarded())e.preventDefault();};d.addEventListener('close',()=>{revision++;stopMedia();d.remove();});
+  root.append(d);d.showModal();draw();
  }
  function render(){
   grid.replaceChildren();filters.querySelectorAll('button').forEach(b=>{b.setAttribute('aria-pressed',String(b.dataset.kind===active));b.classList.toggle('active',b.dataset.kind===active);});

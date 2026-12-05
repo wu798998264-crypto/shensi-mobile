@@ -12,6 +12,15 @@ export function createMobileMediaImporter({transport,pickFiles=pickWhiteboardFil
  let busy=false;
  return {
   ...createMediaTransfer(transport),
+  exportFile({action,node,state,name,text}){
+   if(!['download','share'].includes(action))throw Error('请选择保存或分享');
+   if(node){
+    const receipt=notebookNodeMedia(node,state);
+    return transport.exportFile({action,id:receipt.id});
+   }
+   if(typeof text!=='string')throw Error('没有可导出的内容');
+   return transport.exportFile({action,name,text});
+  },
   resolve:async(node,state)=>{const receipt=notebookNodeMedia(node,state),found=await transport.resolve({id:receipt.id});return convertUrl(found.url);},
   async upload({notebookId,documentId,documents,expectedRevision,onProgress=()=>{}}){
    if(busy)throw Error('正在导入素材，请勿重复点击');busy=true;let pendingId;

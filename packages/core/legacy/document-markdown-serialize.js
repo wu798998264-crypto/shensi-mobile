@@ -4,6 +4,18 @@ const text=value=>String(value??'').replace(/[\\`*_[\]~<>]/g,'\\$&').replace(/(^
 const destination=value=>String(value??'').replace(/[<>\s\\]/g,c=>encodeURIComponent(c));
 const tickRun=value=>Math.max(0,...(String(value).match(/`+/g)||[]).map(s=>s.length));
 export function documentDomToMarkdown(root){
+ return documentMarkdownPartsToText([documentDomToMarkdownParts(root)]);
+}
+// Parts retain boundary whitespace and opaque code literals. Joining finished
+// Markdown strings would trim paragraph spaces and collapse blank lines in code.
+export function documentMarkdownPartsToText(parts){
+ const literal=[],body=parts.map(part=>{
+  const offset=literal.length;for(const value of part.literal)literal.push(value);
+  return offset?part.body.replace(/\u0000shensi-code-(\d+)\u0000/g,(_,i)=>`\u0000shensi-code-${Number(i)+offset}\u0000`):part.body;
+ }).join('');
+ return body.replace(/\n{3,}/g,'\n\n').trim().replace(/\u0000shensi-code-(\d+)\u0000/g,(_,i)=>literal[Number(i)]);
+}
+export function documentDomToMarkdownParts(root){
  const literal=[];
  const hold=value=>`\u0000shensi-code-${literal.push(value)-1}\u0000`;
  const clean=value=>value.replace(/\n{3,}/g,'\n\n').trim();
@@ -48,5 +60,5 @@ export function documentDomToMarkdown(root){
   if(tag==='SPAN'){if(/^(bold|[6-9]00)$/.test(node.style.fontWeight))return wrap('**');if(node.style.fontStyle==='italic')return wrap('*');if(node.style.textDecorationLine.includes('line-through'))return wrap('~~');}
   return inside()+(['P','DIV','FIGURE','SECTION'].includes(tag)?'\n\n':'');
  };
- return clean([...root.childNodes].map(walk).join('')).replace(/\u0000shensi-code-(\d+)\u0000/g,(_,i)=>literal[Number(i)]);
+ return {body:[...root.childNodes].map(walk).join(''),literal};
 }

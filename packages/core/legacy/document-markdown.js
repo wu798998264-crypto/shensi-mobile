@@ -64,6 +64,26 @@ function createParser(mobile){
  return parser;
 }
 const desktop=createParser(false),phone=createParser(true);
+// Edit only the selected section, preserving the author's surrounding Markdown.
+export function replaceSectionImage(source,{heading,nextHeading,hasCover},markup){
+ const newline=source.includes('\r\n')?'\r\n':'\n',normalized=source.replace(/\r\n/g,'\n'),tokens=desktop.lexer(normalized);
+ let cursor=0;const blocks=tokens.map(token=>{const start=normalized.indexOf(token.raw,cursor);if(start<0)throw Error('无法定位设定原文');cursor=start+token.raw.length;return {token,start,end:cursor};});
+ const headings=blocks.filter(b=>b.token.type==='heading');
+ const start=heading<0?0:headings[heading]?.end,end=nextHeading<0?normalized.length:headings[nextHeading]?.start;
+ if(start===undefined||end===undefined||end<start)throw Error('设定标题已变化');
+ let updated;
+ if(hasCover){
+  let found;
+  for(const b of blocks.filter(b=>b.start>=start&&b.start<end)){
+   desktop.walkTokens([b.token],t=>{if(found||!(t.type==='image'||t.type==='shensiWiki'&&t.embed)||!media(t,false).startsWith('<img'))return;
+    const offset=b.token.raw.indexOf(t.raw);if(offset<0||b.token.raw.indexOf(t.raw,offset+1)>=0)throw Error('原文有重复的图片标记，请在编辑模式替换');
+    found={start:b.start+offset,end:b.start+offset+t.raw.length};});
+   if(found)break;
+  }
+  if(!found)throw Error('未找到条目的原图，请重新打开设定集');updated=normalized.slice(0,found.start)+markup+normalized.slice(found.end);
+ }else updated=normalized.slice(0,start)+'\n\n'+markup+'\n\n'+normalized.slice(start);
+ return newline==='\r\n'?updated.replace(/\n/g,newline):updated;
+}
 export const renderDocumentMarkdown=(source,{mobile=false}={})=>sanitizeDocumentHtml((mobile?phone:desktop).parse(String(source??'')));
 export const renderDocumentMarkdownInline=source=>sanitizeDocumentHtml(desktop.parseInline(String(source??'')));
 
