@@ -60,8 +60,8 @@ unzip -q "$ipa" -d "$work/verify"
 app=$(find "$work/verify/Payload" -maxdepth 1 -name '*.app')
 codesign --verify --deep --strict "$app"
 test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")" = studio.hexing.shensi.mobile
-test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$app/Info.plist")" = 15
+test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$app/Info.plist")" = 16
 security cms -D -i "$app/embedded.mobileprovision" > "$work/installed.plist"
 test "$(/usr/libexec/PlistBuddy -c 'Print UUID' "$work/installed.plist")" = "$uuid"
-cp "$ipa" "$export_dir/Shensi-0.0.15-AdHoc.ipa"
+cp "$ipa" "$export_dir/Shensi-0.0.16-AdHoc.ipa"
 (cd "$export_dir" && shasum -a 256 *.ipa > SHA256SUMS)

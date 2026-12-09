@@ -2,6 +2,7 @@
 // output, input values or stored user data. No external translation requests.
 import {translateSyncFeedback} from '../../../packages/ui/sync-feedback-copy.js';
 const english={
+ '回收站内容保留 30 天，应用运行时自动清理。':'Recycle bin items are kept for 30 days and cleared while the app is running.','关闭回收站':'Close recycle bin','已恢复':'Restored','暂无文档':'No documents',
  '未识别到可写入的正式内容':'No final content to save.','上一条回复没有已确认的正式内容':'The previous reply has no confirmed final content.','未识别到可写入的正式内容，回复已保留在对话中。':'No final content to save. The reply is available in chat.','选中要写入的正式内容':'Select final content to save','采用选中正文':'Use selected text','请只选中正式内容':'Select the final text only.','请在原消息中选中要采用的正式正文':'Select the final passage in the original message.',
  '本段对话还没有可写入的回复。':'There is no reply to save in this conversation yet.',
  '回复去向':'Reply destination','仅对话':'Chat only','全部新建为文档':'Create all as new documents','已写入的文档':'Saved documents','文件已删除':'Deleted document','使用上一条回复':'Use previous reply','将上一条回复保存到本机笔记本。':'Save the previous reply to this notebook.','当前文档无法追加，请先保存草稿、解除锁定或选择全部新建。':'This document cannot be appended to. Save the draft, unlock it, or create new documents.','回复格式不完整，已保留在对话，可手动写入。':'The reply could not be filed automatically. It remains available to save manually.','笔记本已变化，请重新预览后写入。':'The notebook changed. Preview the reply before saving.',

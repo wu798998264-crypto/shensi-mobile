@@ -5,6 +5,7 @@ import {isFormalPassage} from './chat-chapters.mjs';
 import {validateMediaReceipt,MAX_IMPORT_FILES,MAX_TEXT_BYTES} from './media-contract.mjs';
 import {syncDocumentContent} from '../core/src/sync-notebook-merge.mjs';
 import {CLOUD_NOTEBOOK_LIMIT} from '../core/src/notebook-snapshot.mjs';
+import {notebookMediaReferences} from '../core/src/notebook-media-paths.mjs';
 
 const fail=(message,code='INVALID_DOCUMENT')=>Object.assign(new Error(message),{code});
 const clone=structuredClone;
@@ -14,6 +15,7 @@ const text=value=>{if(typeof value!=='string'||value.length>2000000)throw fail('
 const title=value=>{if(typeof value!=='string'||!value.trim()||value.length>200)throw fail('标题不能为空且不超过200字');return value.trim();};
 const hash=value=>sha256HexSync(stableVersionJson(value));
 const plainHtml=renderMarkdown;
+const recycleRetentionMs=30*24*60*60*1000;
 
 export function createMobileDocumentStore({storage}={}){
  if(!storage||!['read','compareAndSwap','list'].every(k=>typeof storage[k]==='function'))throw fail('需要原生事务存储，不允许降级到浏览器缓存','NATIVE_STORAGE_REQUIRED');
@@ -49,14 +51,37 @@ export function createMobileDocumentStore({storage}={}){
  });}
  return {
   load,
-  async list({includeDeleted=false}={}){const keys=await storage.list(),notebooks=[];for(const key of keys){const row=await load(key);if(row.state&&(includeDeleted||!row.state.notebook.deleted))notebooks.push({...row.state.notebook,revision:row.revision});}return notebooks;},
+  async list({includeDeleted=false}={}){const keys=await storage.list(),notebooks=[];for(const key of keys){const row=await load(key);if(row.state&&!row.state.notebook.purgedAt&&(includeDeleted||!row.state.notebook.deleted))notebooks.push({...row.state.notebook,revision:row.revision});}return notebooks;},
+  async purgeExpiredRecycle({now=Date.now()}={}){
+   if(!Number.isFinite(now))throw fail('清理时间无效');
+   let purged=0,updated=0;
+   for(const key of await storage.list())await serial(id(key),async()=>{
+    const current=await load(key);if(!current.state)return;
+    const state=current.state,stamp=new Date(now).toISOString();let changed=false;
+    const expired=item=>{if(!item.deleted||item.purgedAt)return false;const time=Date.parse(item.deletedAt);if(!Number.isFinite(time)){item.deletedAt=stamp;changed=true;return false;}return time<=now-recycleRetentionMs;};
+    if(expired(state.notebook)){
+     current.state={schemaVersion:1,notebook:{id:key,title:state.notebook.title,deleted:true,deletedAt:state.notebook.deletedAt,purgedAt:stamp},documents:{},histories:{},coreFolders:[],coreTextOperations:{},coreRestoreLog:[],mobileDrafts:{}};changed=true;purged++;
+    }else if(!state.notebook.deleted){
+     for(const [docId,doc]of Object.entries(state.documents))if(expired(doc)){
+      state.documents[docId]={id:docId,title:doc.title,markdown:'',deleted:true,deletedAt:doc.deletedAt,purgedAt:stamp};delete state.histories[docId];if(state.mobileDrafts)delete state.mobileDrafts[docId];
+      if(state.coreRestoreLog)state.coreRestoreLog=state.coreRestoreLog.filter(entry=>entry.documentId!==docId);
+      if(state.coreSyncDraftHistory)state.coreSyncDraftHistory=state.coreSyncDraftHistory.filter(entry=>entry.documentId!==docId);
+      if(state.coreSyncRetainedAt)delete state.coreSyncRetainedAt[docId];
+      changed=true;purged++;
+     }
+     if(changed&&state.coreSyncMediaPaths){const paths=new Set(notebookMediaReferences(state).paths);state.coreSyncMediaPaths=Object.fromEntries(Object.entries(state.coreSyncMediaPaths).filter(([path])=>paths.has(path)));}
+    }
+    if(changed){await persist(key,current);updated++;}
+   });
+   return {purged,updated};
+  },
   renameNotebook:(key,request)=>mutate(key,request,'rename-notebook',state=>{state.notebook.title=title(request.title);}),
   trashNotebook:(key,request)=>mutate(key,request,'trash-notebook',state=>{
    if(request.confirmed!==true)throw fail('删除笔记本需要确认','CONFIRMATION_REQUIRED');
    if(Object.keys(state.mobileDrafts||{}).length||Object.values(state.documents).some(d=>!d.deleted&&(d.locked||d.coreLocked||d.readOnly)))throw fail('请先保存草稿并解除文档锁定，再删除笔记本');
    state.notebook.deleted=true;state.notebook.deletedAt=new Date().toISOString();
   }),
-  restoreNotebook:(key,request)=>mutate(key,request,'restore-notebook',state=>{delete state.notebook.deleted;delete state.notebook.deletedAt;}),
+  restoreNotebook:(key,request)=>mutate(key,request,'restore-notebook',state=>{if(state.notebook.purgedAt)throw fail('笔记本已过期清理');delete state.notebook.deleted;delete state.notebook.deletedAt;}),
   createNotebook:({id:key,title:name})=>serial(id(key),async()=>{
    const current=await load(key);if(current.state)throw fail('笔记本已存在','WORKSPACE_STATE_CONFLICT');
    current.state={schemaVersion:1,notebook:{id:key,title:title(name)},documents:{},histories:{},coreFolders:[],coreTextOperations:{},coreRestoreLog:[],mobileDrafts:{}};
@@ -179,7 +204,7 @@ export function createMobileDocumentStore({storage}={}){
    checkpoint(state,request.documentId,{source:'user',operationType:'snapshot',reason:'移入回收站前'});doc.deleted=true;doc.deletedAt=new Date().toISOString();
   }),
   restoreDocument:(key,request)=>mutate(key,request,'restore-document',state=>{
-   const doc=state.documents[id(request.documentId)];if(!doc?.deleted)throw fail('文件未在回收站');
+   const doc=state.documents[id(request.documentId)];if(!doc?.deleted||doc.purgedAt)throw fail('文件未在回收站或已过期清理');
    delete doc.deleted;delete doc.deletedAt;
   }),
   checkpointForSync:(key,request)=>serial(id(key),async()=>{

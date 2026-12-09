@@ -11,7 +11,7 @@ const element=(tag,text,attrs={})=>{const e=document.createElement(tag);if(text!
 const uid=prefix=>prefix+'-'+crypto.randomUUID();
 const closeDialog=dialog=>{dialog.close();dialog.remove();};
 export async function mountFoundation(root,{documents,account,nutstore,marketplace,cloud,media,metadata,customApi,systemAppearance}={}){
- root.stopAutoSync?.();root.interfaceLanguage?.destroy();const language=await mountInterfaceLanguage(root,metadata);root.interfaceLanguage=language;let appearance=await metadata?.get('mobile-appearance')||'跟随系统';
+ root.stopAutoSync?.();root.stopRecycleCleanup?.();root.interfaceLanguage?.destroy();const language=await mountInterfaceLanguage(root,metadata);root.interfaceLanguage=language;let appearance=await metadata?.get('mobile-appearance')||'跟随系统';
  let notebooks=await documents.list(),notebookId=notebooks[0]?.id||'',current=notebookId?await documents.load(notebookId):null,documentId='',editing=false,pending=Promise.resolve(),failedDraft=false;
  let changing=false;
  const trail=[];
@@ -144,9 +144,31 @@ export async function mountFoundation(root,{documents,account,nutstore,marketpla
  function fillNotebooks(){select.replaceChildren();if(!notebooks.length)select.append(element('option','尚无笔记本',{value:''}));for(const n of notebooks)select.append(element('option',n.title,{value:n.id}));select.value=notebookId;shell.renderBooks();}
  async function refreshBooks(){notebooks=await documents.list();if(!notebooks.some(n=>n.id===notebookId)){notebookId=notebooks[0]?.id||'';documentId='';}current=notebookId?await documents.load(notebookId):null;fillNotebooks();fillTree();renderDocument();}
  async function manageNotebook(id,kind){if(editing||uploading){notify('请先保存当前编辑');return;}await safe(async()=>{const snapshot=await documents.load(id),d=element('dialog'),form=element('form'),input=element('input',undefined,{'aria-label':'笔记本名称',required:'',maxlength:'200'}),accept=element('button',kind==='rename'?'保存':'确认删除',{type:'submit'}),error=element('p','',{role:'status'});input.value=snapshot.state.notebook.title;form.append(element('h2',kind==='rename'?'重命名笔记本':'删除笔记本'));if(kind==='rename')form.append(input);else form.append(element('p',snapshot.state.notebook.title,{'data-user-content':''}),element('p','删除后保留完整正文、附件和历史，可在回收站恢复。此操作仅影响本机，不会静默删除云端。'));const cancel=element('button','取消',{type:'button'});cancel.onclick=()=>closeDialog(d);form.append(error,accept,cancel);form.onsubmit=async event=>{event.preventDefault();accept.disabled=true;try{await documents[kind==='rename'?'renameNotebook':'trashNotebook'](id,{title:input.value,confirmed:true,expectedRevision:snapshot.revision,operationId:uid(kind)});closeDialog(d);await refreshBooks();notify(kind==='rename'?'已重命名笔记本':'已移入回收站，资料与历史保留。');}catch(e){error.textContent=e.message;}finally{accept.disabled=false;}};d.onclose=()=>d.remove();d.append(form);root.append(d);d.showModal();});}
- async function recycleNotebooks(){await safe(async()=>{const d=element('dialog'),close=element('button','关闭'),list=element('section');close.onclick=()=>closeDialog(d);d.append(element('h2','回收站'),close,list);d.onclose=()=>d.remove();root.append(d);d.showModal();const book=notebookId,deleted=Object.values(current?.state.documents||{}).filter(doc=>doc.deleted);
- for(const doc of deleted){const row=element('section',undefined,{class:'service-row'}),restore=element('button',doc.canvas?'恢复白板':'恢复文档');row.append(element('strong',doc.title,{'data-user-content':''}),restore);restore.onclick=()=>safe(async()=>{restore.disabled=true;try{const original=await documents.load(book);await documents.restoreDocument(book,{documentId:doc.id,expectedRevision:original.revision,operationId:uid('restore-doc')});await refreshBooks();row.remove();}finally{restore.disabled=false;}});list.append(row);}
- const rows=(await documents.list({includeDeleted:true})).filter(n=>n.deleted);if(!rows.length&&!deleted.length)list.append(element('p','暂无'));for(const n of rows){const row=element('section',undefined,{class:'service-row'}),restore=element('button','恢复笔记本');row.append(element('strong',n.title,{'data-user-content':''}),restore);restore.onclick=()=>safe(async()=>{await documents.restoreNotebook(n.id,{expectedRevision:n.revision,operationId:uid('restore-book')});row.remove();await refreshBooks();notify('已恢复笔记本');});list.append(row);}});}
+ function previewRecycledDocument(doc,state){
+  const dialog=element('dialog',undefined,{class:'native-history recycle-preview'}),heading=element('h2',doc.title,{'data-user-content':''}),close=shell.button('关闭预览','close',()=>closeDialog(dialog),{'data-action':'close-history'}),article=element('article');
+  if(doc.canvas)mountWhiteboardAlbum(article,{document:doc,readOnly:true,...albumFiles(state),onError:showError});
+  else article.innerHTML=renderMarkdown(doc.markdown||'');
+  dialog.append(heading,close,article);hydrateDocumentMedia(article,state,media);dialog.onclose=()=>dialog.remove();root.append(dialog);dialog.showModal();
+ }
+ async function recycleNotebooks(){await safe(async()=>{
+  const d=element('dialog',undefined,{class:'native-history recycle-dialog'}),list=element('section'),close=shell.button('关闭回收站','close',()=>closeDialog(d),{'data-action':'close-history'});
+  d.append(element('h2','回收站'),close,element('p','回收站内容保留 30 天，应用运行时自动清理。',{class:'recycle-retention'}),list);d.onclose=()=>d.remove();root.append(d);d.showModal();
+  const rows=await documents.list({includeDeleted:true});
+  function addRow(titleText,previewAction,restoreAction){
+   const row=element('section',undefined,{class:'recycle-row'}),name=element('strong',titleText,{'data-user-content':''}),actions=element('div',undefined,{class:'recycle-actions'}),preview=element('button','预览',{type:'button'}),restore=element('button','恢复',{type:'button',class:'recycle-restore'});
+   preview.onclick=()=>safe(previewAction);restore.onclick=()=>safe(async()=>{restore.disabled=preview.disabled=true;try{await restoreAction();row.remove();if(!list.children.length)list.append(element('p','暂无'));await refreshBooks();notify('已恢复');}finally{restore.disabled=preview.disabled=false;}});
+   actions.append(preview,restore);row.append(name,actions);list.append(row);
+  }
+  for(const book of rows){
+   const snapshot=book.id===notebookId&&current?current:await documents.load(book.id);
+   if(book.deleted){addRow(book.title,async()=>{
+    const latest=await documents.load(book.id),view=element('dialog',undefined,{class:'native-history recycle-preview'}),body=element('section'),closeView=shell.button('关闭预览','close',()=>closeDialog(view),{'data-action':'close-history'});
+    view.append(element('h2',book.title,{'data-user-content':''}),closeView,body);for(const doc of Object.values(latest.state?.documents||{}).filter(item=>!item.deleted)){const open=element('button',doc.title,{type:'button',class:'recycle-book-document','data-user-content':''});open.onclick=()=>previewRecycledDocument(doc,latest.state);body.append(open);}if(!body.children.length)body.append(element('p','暂无文档'));view.onclose=()=>view.remove();root.append(view);view.showModal();
+   },async()=>{const latest=await documents.load(book.id);await documents.restoreNotebook(book.id,{expectedRevision:latest.revision,operationId:uid('restore-book')});});continue;}
+   for(const [docId,doc]of Object.entries(snapshot.state?.documents||{}).filter(([,item])=>item.deleted&&!item.purgedAt))addRow(doc.title,async()=>{const latest=await documents.load(book.id),removed=latest.state?.documents[docId];if(!removed?.deleted||removed.purgedAt)throw Error('文件状态已变化，请重新打开回收站');previewRecycledDocument(removed,latest.state);},async()=>{const latest=await documents.load(book.id);await documents.restoreDocument(book.id,{documentId:docId,expectedRevision:latest.revision,operationId:uid('restore-doc')});});
+  }
+  if(!list.children.length)list.append(element('p','暂无'));
+ });}
  function fillTree(){
   tree.replaceChildren();const branch={folders:new Map(),files:[]};
   const folders=current?.state.coreFolders||[];
@@ -247,7 +269,7 @@ export async function mountFoundation(root,{documents,account,nutstore,marketpla
   if(version.document.canvas){article.replaceChildren();mountWhiteboardAlbum(article,{document:version.document,readOnly:true,...albumFiles(current.state),onError:showError});}
   dialog.append(heading,shell.button('关闭历史','close',()=>closeDialog(dialog),{'data-action':'close-history'}),time,article);hydrateDocumentMedia(article,current.state,media);
   const restore=element('button','恢复为当前版本',{'data-action':'restore-version'});restore.onclick=()=>restoreHistoryVersion(version,dialog,history);
-  const remove=shell.button('删除此版本','trash',()=>{const confirm=element('dialog'),cancel=element('button','取消'),accept=element('button','确认删除');confirm.append(element('h3','删除此历史版本？'),element('p','只删除此历史记录，当前正文不变。此操作不可撤销。'),cancel,accept);cancel.onclick=()=>closeDialog(confirm);accept.onclick=()=>safe(async()=>{accept.disabled=true;try{current=await documents.deleteVersion(notebookId,{documentId,versionId:version.id,confirmed:true,expectedRevision:current.revision,operationId:uid('delete-version')});closeDialog(confirm);closeDialog(dialog);closeDialog(history);showHistory();}finally{accept.disabled=false;}});confirm.addEventListener('close',()=>confirm.remove());root.append(confirm);confirm.showModal();},{class:'delete-version'});
+  const remove=shell.button('删除此版本','trash',()=>{const confirm=element('dialog'),cancel=element('button','取消'),accept=element('button','确认删除'),buttons=element('div',undefined,{class:'trash-confirm-actions'});cancel.className='outlined-action';accept.className='outlined-action trash-confirm';buttons.append(cancel,accept);confirm.append(element('h3','删除此历史版本？'),element('p','只删除此历史记录，当前正文不变。此操作不可撤销。'),buttons);cancel.onclick=()=>closeDialog(confirm);accept.onclick=()=>safe(async()=>{accept.disabled=true;try{current=await documents.deleteVersion(notebookId,{documentId,versionId:version.id,confirmed:true,expectedRevision:current.revision,operationId:uid('delete-version')});closeDialog(confirm);closeDialog(dialog);closeDialog(history);showHistory();}finally{accept.disabled=false;}});confirm.addEventListener('close',()=>confirm.remove());root.append(confirm);confirm.showModal();},{class:'delete-version'});
   const actions=element('div',undefined,{class:'version-actions m8-version-actions'});actions.append(restore,remove);dialog.append(actions);dialog.addEventListener('close',()=>dialog.remove());root.append(dialog);dialog.showModal();
  }
  function defaultName(base,items){
@@ -295,5 +317,8 @@ export async function mountFoundation(root,{documents,account,nutstore,marketpla
  }
  addBook.onclick=()=>newItem('notebook');select.onchange=()=>safe(async()=>{if(editing||changing||uploading){select.value=notebookId;shell.renderBooks();notify('请先保存当前编辑。');return;}const nextId=select.value;if(nextId===notebookId)return;changing=true;try{const next=await documents.load(nextId);remember();current=next;notebookId=nextId;}finally{changing=false;}documentId=visibleDocuments()[0]?.id||'';shell.renderBooks();fillTree();renderDocument();});
  documentId=visibleDocuments()[0]?.id||'';fillNotebooks();fillTree();renderDocument();
+ let recycleCleaning=false;
+ const cleanRecycle=async()=>{if(!documents.purgeExpiredRecycle||recycleCleaning||document.hidden||!canTransfer()||root.querySelector('dialog[open]'))return;recycleCleaning=true;changing=true;try{const result=await documents.purgeExpiredRecycle();if(result.updated)await refreshBooks();}catch(error){showError(error);}finally{changing=false;recycleCleaning=false;}};
+ const recycleTimer=setInterval(cleanRecycle,60*60*1000),resumeRecycle=()=>{if(!document.hidden)void cleanRecycle();};document.addEventListener('visibilitychange',resumeRecycle);root.stopRecycleCleanup=()=>{clearInterval(recycleTimer);document.removeEventListener('visibilitychange',resumeRecycle);};void cleanRecycle();
  return {flush:()=>pending};
 }
