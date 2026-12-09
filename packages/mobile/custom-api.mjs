@@ -76,7 +76,8 @@ export function createCustomApiClient({secureVault,transport,allowLoopback=false
    }
    if(rowsRead<total)throw incomplete();return [...models];
   },
-  chat:async(id,messages,{forDocuments=false,classifyReply=false}={})=>{const row=await serial(async()=> (await load()).find(r=>r.id===id));if(!row)throw Error('请选择API配置');
+  chat:async(id,messages,{forDocuments=false,classifyReply=false,model}={})=>{const row=await serial(async()=> (await load()).find(r=>r.id===id));if(!row)throw Error('请选择API配置');
+   if(model!==undefined){if(typeof model!=='string'||!model.trim()||model.length>4096||/[\r\n]/.test(model))throw Error('模型名称无效');row.model=model.trim();}
    if(!Array.isArray(messages)||!messages.length||messages.length>40||messages.some(m=>!['user','assistant'].includes(m.role)||typeof m.content!=='string')||JSON.stringify(messages).length>100000)throw Error('对话过长，请新建对话');
    const classify=forDocuments||classifyReply;
    const instruction='以 JSON 回复。仅当本轮交付可直接采用的完整成品时返回 {"kind":"final","documents":[{"title":"文件名","markdown":"正式内容"}],"reply":"可选的对话说明"}。正文、设定、大纲和资料均可作为用户明确要求的成品。每个章节或文件独立一项，保留正文中的标题、引语与格式。问候、写作思路、编者说明、备选方案、进度、追问及未完成稿均不能进入 documents；需要说明请放在 reply。普通问答、建议、讨论、澄清以及未完成的交付仅返回 {"kind":"chat","reply":"给用户的话"}。';

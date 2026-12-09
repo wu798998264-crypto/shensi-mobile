@@ -63,5 +63,5 @@ test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")
 test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$app/Info.plist")" = 16
 security cms -D -i "$app/embedded.mobileprovision" > "$work/installed.plist"
 test "$(/usr/libexec/PlistBuddy -c 'Print UUID' "$work/installed.plist")" = "$uuid"
-cp "$ipa" "$export_dir/Shensi-0.0.16-AdHoc.ipa"
+cp "$ipa" "$export_dir/Shensi-0.0.17-AdHoc.ipa"
 (cd "$export_dir" && shasum -a 256 *.ipa > SHA256SUMS)

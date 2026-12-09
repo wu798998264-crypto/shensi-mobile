@@ -1,6 +1,6 @@
 import {mobileShellIcon} from './shell-icons.js';
 import {bindAlbumHold,showItemActions} from './album-hold.js';
-import {isFormalPassage,splitChatChapters,planChatDocuments,suggestedWriteMode,usesPreviousReply} from '../../../packages/mobile/chat-chapters.mjs';
+import {isFormalPassage,splitChatChapters,planChatDocuments,usesPreviousReply} from '../../../packages/mobile/chat-chapters.mjs';
 import {sha256HexSync} from '../../../packages/core/legacy/version-integrity.js';
 const el=(tag,text,attrs={})=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;for(const [k,v]of Object.entries(attrs))n.setAttribute(k,v);return n;};
 const button=(label,fn)=>{const n=el('button',label,{type:'button'});n.onclick=fn;return n;};
@@ -62,11 +62,12 @@ export function createCustomApiPanels({root,client,metadata,notify,chatWriter}){
   }
   await session.ready;
   if(!body.isConnected)return;body.replaceChildren();
-  const hint=el('p','仅发送输入的消息和当前对话，不自动上传文档。',{class:'hint'}),history=el('section',undefined,{class:'mobile-chat-history'}),status=el('p','',{role:'status'}),select=button('',openProfiles),input=el('textarea',undefined,{placeholder:'继续聊聊这一章…','aria-label':'文档对话输入',class:'mobile-chat-input'}),send=button('',confirmSend),past=button('历史对话',openHistory),reset=button('新建对话',()=>switchChat());
+  const hint=el('p','仅发送输入的消息和当前对话，不自动上传文档。',{class:'hint'}),history=el('section',undefined,{class:'mobile-chat-history'}),status=el('p','',{role:'status'}),select=button('',openProfiles),input=el('textarea',undefined,{placeholder:'继续聊聊这一章…','aria-label':'文档对话输入',class:'mobile-chat-input'}),send=button('',()=>sendNow(session.destination||'chat')),destination=button('',openDestination),past=button('历史对话',openHistory),reset=button('新建对话',()=>switchChat());
   let choices=[],profilesReady=false;select.className='mobile-model-choice';select.setAttribute('aria-label','选择配置');select.setAttribute('aria-haspopup','dialog');
   const compose=el('div',undefined,{class:'mobile-chat-compose'}),controls=el('div',undefined,{class:'mobile-chat-controls'});
   send.className='mobile-chat-send';send.setAttribute('aria-label','发送消息');send.innerHTML=mobileShellIcon('arrow');past.className=reset.className='outlined-action';
-  compose.append(input,send);controls.append(select,past,reset);body.append(hint,history,status,compose,controls);
+  destination.className='mobile-chat-destination';destination.setAttribute('aria-label','选择回复去向');destination.setAttribute('aria-haspopup','dialog');
+  compose.append(input,destination,send);controls.append(select,past,reset);body.append(hint,history,status,compose,controls);
   function persist(active=session.active,archives=session.archives,removed=session.removedArchives){
    const snapshot={...active,archives,...(removed.length?{removedArchives:removed}:{})};
    const write=session.writes.then(()=>metadata.set(key,snapshot));session.writes=write.catch(()=>{});return write;
@@ -110,7 +111,7 @@ export function createCustomApiPanels({root,client,metadata,notify,chatWriter}){
    }
    if(input.value!==active.draft)input.value=active.draft;
    status.textContent=session.busy?'发送中…':session.error||(active.pending?'未收到确认结果；不会自动重发。':'');
-   send.disabled=locked||!profilesReady||!active.profileId||!active.draft.trim();input.disabled=locked;past.disabled=reset.disabled=select.disabled=locked||!profilesReady;displayChoice();
+   send.disabled=locked||!profilesReady||!active.profileId||!active.draft.trim();input.disabled=locked;past.disabled=reset.disabled=select.disabled=locked||!profilesReady;destination.disabled=locked;destination.textContent='回复去向：'+(destinations.find(([id])=>id===(session.destination||'chat'))?.[1]||'仅对话')+' ▾';displayChoice();
    if(follow)history.scrollTop=history.scrollHeight;
   }
   session.render=()=>{if(body.isConnected)render();};
@@ -166,7 +167,7 @@ export function createCustomApiPanels({root,client,metadata,notify,chatWriter}){
    const current=session.active;if(session.busy||session.switching||(!entry&&!title(current)))return;
    session.switching=true;render();
    try{
-    const next=entry?await metadata.get(key+':'+entry.id):blank(current.profileId);
+    const next=entry?await metadata.get(key+':'+entry.id):{...blank(current.profileId),models:{...current.models}};
     if(!next||entry&&next.id!==entry.id)throw Error('无法读取历史对话');
     if(entry?.renamed)next.customTitle=entry.title;
     let archives=session.archives.filter(row=>row.id!==entry?.id&&row.id!==current.id);
@@ -175,7 +176,7 @@ export function createCustomApiPanels({root,client,metadata,notify,chatWriter}){
      archives=[{id:current.id,title:title(current),...(current.customTitle?{renamed:true}:{})},...archives];
     }
     if(!choices.some(r=>r.id===next.profileId))next.profileId=choices[0]?.id||'';
-    await persist(next,archives);session.active=next;session.archives=archives;session.error='';picker?.close();
+    await persist(next,archives);session.active=next;session.archives=archives;session.destination='chat';session.error='';picker?.close();
    }catch(error){session.error=error.message;if(picker)picker.querySelector('[role=status]').textContent=error.message;}
    finally{session.switching=false;session.render?.();}
   }
@@ -231,14 +232,28 @@ export function createCustomApiPanels({root,client,metadata,notify,chatWriter}){
    refresh();
   }
   function displayChoice(){const row=choices.find(r=>r.id===session.active.profileId);
-   const caption=el('span',row?.name||'选择配置',row?{'data-user-content':''}:{}),model=el('small',row?.model||'添加 API 配置');
+   const caption=el('span',row?.name||'选择配置',row?{'data-user-content':''}:{}),model=el('small',session.active.models?.[row?.id]||row?.model||'添加 API 配置',{'data-user-content':''});
    select.innerHTML=mobileShellIcon('sliders');caption.append(model);select.append(caption);select.insertAdjacentHTML('beforeend',mobileShellIcon('down'));}
   async function profiles(){choices=await client.list();profilesReady=true;if(!choices.some(r=>r.id===session.active.profileId))session.active.profileId=choices[0]?.id||'';render();}
   function openProfiles(){const picker=dialog(root,'选择模型配置');picker.classList.add('mobile-model-options');
-   for(const config of choices){const item=button('',async()=>{session.active.profileId=config.id;render();picker.close();try{await persist();}catch(e){notify(e.message);}});
+   for(const config of choices){const item=button('',()=>openModels(config,picker));
     const caption=el('span',config.name,{'data-user-content':''});caption.append(el('small',config.model,{'data-user-content':''}));item.append(caption);item.dataset.profile=config.id;
     item.setAttribute('aria-pressed',String(config.id===session.active.profileId));if(config.id===session.active.profileId)item.insertAdjacentHTML('beforeend',mobileShellIcon('check'));picker.append(item);}
    picker.append(button('添加 API 配置',async()=>{picker.close();await settings({adding:true});await profiles();}));}
+  function openModels(config,picker){
+   const d=dialog(root,'选择模型');d.classList.add('mobile-model-options','mobile-model-catalog');
+   const field=el('input',undefined,{type:'search','aria-label':'搜索或输入模型',placeholder:'搜索或输入模型名称'}),list=el('section'),feedback=el('p','正在读取模型列表…',{role:'status'}),bar=el('div',undefined,{class:'trash-confirm-actions'});
+   let selected=session.active.models?.[config.id]||config.model;field.placeholder='搜索模型，或直接输入名称';
+   const cancel=button('取消',()=>d.close()),save=button('确认选择',async()=>{
+    const name=field.value.trim()||selected;if(!name){feedback.textContent='请选择或输入模型名称';return;}
+    session.active.profileId=config.id;session.active.models={...session.active.models,[config.id]:name};render();d.close();picker.close();try{await persist();}catch(e){notify(e.message);}
+   });
+   save.className='mobile-primary-action';bar.append(cancel,save);d.append(el('p',config.name,{'data-user-content':''}),field,feedback,list,bar);
+   let models=[config.model];
+   function show(){list.replaceChildren();const q=field.value.trim().toLowerCase();for(const name of models.filter(m=>!q||m.toLowerCase().includes(q)).slice(0,200)){const row=button(name,()=>{selected=name;field.value='';show();});row.className='mobile-catalog-row';row.setAttribute('aria-pressed',String(name===selected));list.append(row);}}
+   field.oninput=show;show();
+   client.models(config.id).then(rows=>{models=[...new Set([config.model,...rows])];if(d.open){feedback.textContent=rows.length?'点击模型或直接输入名称':'未返回模型列表，可直接输入模型名称';show();}}).catch(e=>{if(d.open)feedback.textContent='读取失败：'+e.message+'。可直接输入模型名称。';});
+  }
   input.oninput=()=>{session.active.draft=input.value;send.disabled=!profilesReady||!session.active.profileId||!input.value.trim();persist().catch(e=>{session.error=e.message;session.render?.();});};
   function previousReply(active){
    for(let i=active.messages.length-1;i>=0;i--)if(active.messages[i].role==='assistant'&&active.writeSources?.[i]===undefined)return i;
@@ -250,50 +265,40 @@ export function createCustomApiPanels({root,client,metadata,notify,chatWriter}){
    if(target.written)return;
    if(target.revision!==revision)throw Object.assign(Error('笔记本已变化，请重新预览后写入。'),{code:'WORKSPACE_STATE_CONFLICT'});
    const chapters=planChatDocuments(replyParts(active,source),{mode,document:target.document,names:target.names});
-   await chatWriter.save(context,{operationId,expectedRevision:revision,appendFirst:mode!=='new',chapters},{pinned:true});
+   await chatWriter.save(context,{operationId,expectedRevision:revision,appendFirst:mode!=='new',replaceFirst:mode==='replace'||mode==='replace-new',chapters},{pinned:true});
   }
   function writeFailure(active,index,error){
    active.writeErrors={...active.writeErrors,[index]:error.code==='WORKSPACE_STATE_CONFLICT'?'笔记本已变化，请重新预览后写入。':error.message};
   }
-  function confirmSend(){
-   if(session.busy||!input.value.trim())return;
-   const confirmation=dialog(root,'发送消息'),profile=el('p',select.textContent,{'data-user-content':''}),choice=el('select',undefined,{'aria-label':'回复去向',class:'chat-write-mode'});
-   for(const [value,label] of [['chat','仅对话'],['append','首章追加，其余新建'],['new','全部新建为文档'],['whole','整段追加到当前文档']])choice.append(el('option',label,{value}));
-   const suggestion=chatWriter?suggestedWriteMode(input.value):'chat';
-   choice.value=suggestion==='append'&&!JSON.parse(context)[1]?'new':suggestion;
-   const label=el('label','回复去向');label.append(choice);
-   const explanation=el('p');
-   const describe=()=>{
-    const local=choice.value!=='chat'&&usesPreviousReply(input.value)&&previousReply(session.active)>=0;
-    explanation.textContent=local?'将上一条回复保存到本机笔记本。':'发送前请确认：消息会发送给所选API服务，可能消耗你的余额。';profile.hidden=local;
-   };
-   describe();choice.onchange=describe;confirmation.append(explanation,profile);
-   if(chatWriter)confirmation.append(label);
-   confirmation.append(button('取消',()=>confirmation.close()),button('确认并发送',()=>{confirmation.close();sendNow(choice.value);}));
+  const destinations=[['chat','仅对话'],['replace','写入当前文档'],['new','新建文档并写入'],['whole','追加到当前文档'],['replace-new','写入当前并新建写入']];
+  function openDestination(){
+   const d=dialog(root,'回复去向');d.classList.add('mobile-destination-dialog');const list=el('div',undefined,{class:'mobile-destination-list'}),bar=el('div',undefined,{class:'trash-confirm-actions'});let selected=session.destination||'chat';
+   function draw(){list.replaceChildren();for(const [id,label] of destinations){const row=button('',()=>{selected=id;draw();});row.className='mobile-destination-row';row.dataset.destination=id;row.setAttribute('aria-pressed',String(selected===id));row.append(el('span',label));if(selected===id)row.insertAdjacentHTML('beforeend',mobileShellIcon('check'));list.append(row);}}
+   const cancel=button('取消',()=>d.close()),confirm=button('确认',()=>{session.destination=selected;d.close();render();});confirm.className='mobile-primary-action';bar.append(cancel,confirm);d.append(el('p','写入当前文档会替换正文，并保留历史版本。'),list,bar);draw();
   }
   async function sendNow(mode){
    if(session.busy||session.switching)return;
    const active=session.active,previous=active.messages,prompt=active.draft.trim(),index=previous.length+1;
    const previousIndex=previousReply(active);
-   const reuse=mode!=='chat'&&usesPreviousReply(prompt),source=reuse?previousIndex:index,op=writeId(active,source);
+   const reuse=mode!=='chat'&&previousIndex>=0&&usesPreviousReply(prompt),source=reuse?previousIndex:index,op=writeId(active,source);
    session.busy=true;session.error='';active.pending=true;active.messages=[...previous,{role:'user',content:prompt}];render();let submitted=false;
    try{
-    if(reuse&&source<0)throw Error('本段对话还没有可写入的回复。');
-    const target=mode==='chat'?null:await chatWriter.preview(context,op);
-    if(target&&mode!=='new'&&!target.canAppend&&!target.written)throw Error('当前文档无法追加，请先保存草稿、解除锁定或选择全部新建。');
+    let target=null,targetError;
+    if(mode!=='chat')try{if(!chatWriter)throw Error('当前没有可写入的笔记本');target=await chatWriter.preview(context,op);if(mode!=='new'&&!target.canAppend&&!target.written)throw Error('当前文档不可写，请先保存草稿或解除锁定');}catch(error){target=null;targetError=error;}
     await persist();submitted=true;
     let result;
-    if(reuse){
+    if(reuse&&target){
      const parts=replyParts(active,source);
      if(!parts.length&&!target.written)throw Error('上一条回复没有已确认的正式内容');
      result={content:previous[source].content,parts};
     }
     else{
      const messages=active.messages.filter((m,i)=>active.writeSources?.[i]===undefined&&!(m.role==='user'&&active.writeSources?.[i+1]!==undefined));
-     result=await client.chat(active.profileId,messages,{forDocuments:!!target,classifyReply:true});
+     result=await client.chat(active.profileId,messages,{forDocuments:mode!=='chat',classifyReply:mode!=='chat',model:active.models?.[active.profileId]});
+     if(typeof result==='string')result={content:result,parts:null,allowSelection:true};
     }
-    active.messages=[...active.messages,{role:'assistant',content:reuse?'使用上一条回复':result.content}];active.draft='';active.pending=false;
-    if(reuse)active.writeSources={...active.writeSources,[index]:source};
+    active.messages=[...active.messages,{role:'assistant',content:reuse&&target?'使用上一条回复':result.content}];active.draft='';active.pending=false;
+    if(reuse&&target)active.writeSources={...active.writeSources,[index]:source};
     else if(!result.allowSelection){
      // Only ranges in the final-content protocol can authorize a later write.
      // Older, unclassified transcripts remain available for explicit selection.
@@ -302,6 +307,7 @@ export function createCustomApiPanels({root,client,metadata,notify,chatWriter}){
       const at=start,end=at+p.markdown.length;start=end+2;return {start:at,end,title:p.title};
      })};
     }
+    if(targetError)writeFailure(active,index,targetError);
     if(target&&result.parts&&!target.written){
      active.pendingWrite={source,index,mode,revision:target.revision};
      await persist();

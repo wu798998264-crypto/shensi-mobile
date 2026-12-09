@@ -90,7 +90,7 @@ export function splitChatChapters(content){
 
 export function planChatDocuments(chapters,{mode,document:target,names}){
  if(!chapters?.length||chapters.some(p=>!isFormalPassage(p.markdown)))throw Error('未识别到可写入的正式内容');
- const parts=mode==='whole'?[{title:target.title,markdown:chapters.map(p=>p.markdown).join('\n\n')}]:chapters;
+ const parts=['whole','replace'].includes(mode)?[{title:target.title,markdown:chapters.map(p=>p.markdown).join('\n\n')}]:chapters;
  const taken=new Set(names);
  return parts.map((chapter,i)=>{
   if(i===0&&mode!=='new')return {title:target.title,markdown:chapter.markdown};

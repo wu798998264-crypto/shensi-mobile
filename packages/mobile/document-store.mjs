@@ -93,8 +93,9 @@ export function createMobileDocumentStore({storage}={}){
    // Desktop user-created documents do not implicitly create history.
   }),
   writeChatChapters:(key,request)=>mutate(key,request,'write-chat-chapters',state=>{
-   const {documentId,appendFirst,chapters,operationId}=request;
+   const {documentId,appendFirst,chapters,operationId,replaceFirst=false}=request;
    if(typeof appendFirst!=='boolean'||!Array.isArray(chapters)||!chapters.length)throw fail('没有可写入的章节');
+   if(typeof replaceFirst!=='boolean'||replaceFirst&&!appendFirst)throw fail('写入方式无效');
    const anchor=documentId?state.documents[id(documentId)]:null;
    if(documentId&&(!anchor||anchor.deleted))throw fail('原文档已移动到回收站或不存在');
    if(appendFirst){
@@ -110,10 +111,10 @@ export function createMobileDocumentStore({storage}={}){
     const targetId=append?documentId:'note-'+hash([operationId,index]).slice(0,32);
     if(append){
      const previous=text(anchor.markdown);
-     checkpoint(state,targetId,{reason:'对话追加前'});
+     checkpoint(state,targetId,{reason:replaceFirst?'对话写入前':'对话追加前'});
      const oldHtml=anchor.html||anchor.coreRichText?.html;
-     anchor.markdown=text(previous+(previous?'\n\n':'')+body);
-     anchor.html=oldHtml&&oldHtml!==plainHtml(previous)?oldHtml+plainHtml(body):plainHtml(anchor.markdown);
+     anchor.markdown=replaceFirst?body:text(previous+(previous?'\n\n':'')+body);
+     anchor.html=replaceFirst?plainHtml(body):oldHtml&&oldHtml!==plainHtml(previous)?oldHtml+plainHtml(body):plainHtml(anchor.markdown);
      delete anchor.coreRichText;
     }else{
      if(state.documents[targetId])throw fail('章节文档身份已存在','OPERATION_CONFLICT');
