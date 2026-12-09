@@ -1,6 +1,12 @@
 name: Build iPhone app
 on:
   workflow_dispatch:
+    inputs:
+      simulator_check:
+        description: Run simulator persistence and Keychain smoke test
+        required: true
+        default: true
+        type: boolean
   push:
     branches: [codex/mobile-014-20261205]
     paths: [".github/workflows/ios-build.yml", "apps/mobile/ios/**", "apps/mobile/ios-sign.sh"]
@@ -29,6 +35,8 @@ jobs:
           set -euo pipefail
           xcodebuild -scheme App -project App.xcodeproj -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/ios-sim" build > "$RUNNER_TEMP/sim-build.log" || { grep -E '(error:|fatal error:)' "$RUNNER_TEMP/sim-build.log"; exit 1; }
       - name: Launch and verify persistent notebook and system Keychain
+        if: github.event_name != 'workflow_dispatch' || inputs.simulator_check
+        timeout-minutes: 8
         run: |
           set -euo pipefail
           runtime=$(xcrun simctl list runtimes -j | jq -er '[.runtimes[] | select(.isAvailable and (.name|startswith("iOS")))] | sort_by(.version|split(".")|map(tonumber)) | last.identifier')
