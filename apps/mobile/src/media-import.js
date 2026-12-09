@@ -16,7 +16,9 @@ export function createMobileMediaImporter({transport,pickFiles=pickWhiteboardFil
    if(!['download','share'].includes(action))throw Error('请选择保存或分享');
    if(node){
     const receipt=notebookNodeMedia(node,state);
-    return transport.exportFile({action,id:receipt.id});
+    const ext=receipt.name.match(/\.[a-z0-9]{1,10}$/i)?.[0]||'';
+    const label=node.name?.trim()||receipt.name;
+    return transport.exportFile({action,id:receipt.id,name:ext&&!label.toLowerCase().endsWith(ext.toLowerCase())?label+ext:label});
    }
    if(typeof text!=='string')throw Error('没有可导出的内容');
    return transport.exportFile({action,name,text});

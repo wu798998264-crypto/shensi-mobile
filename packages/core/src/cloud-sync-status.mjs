@@ -1,4 +1,5 @@
 // Account identity, compute billing and file-storage permissions are independent.
+export const canStartMemberSpace=state=>state?.member===true&&state.reason==='space_required'&&state.permissions?.allocate===true;
 export function cloudSyncStatus(result) {
  if(typeof result?.syncEnabled!=='boolean'||typeof result.storageReady!=='boolean'||typeof result.eligible!=='boolean'||!result.permissions||!Number.isSafeInteger(result.quotaBytes)||result.quotaBytes<0)throw Object.assign(Error('云空间状态响应无效'),{code:'CLOUD_SYNC_INVALID_RESPONSE'});
  const available=result.controlPlaneReady===true&&result.storageReady&&result.eligible&&result.syncEnabled&&result.permissions.upload===true;

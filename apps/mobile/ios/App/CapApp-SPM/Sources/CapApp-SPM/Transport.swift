@@ -34,15 +34,23 @@ private func makeRequest(_ call: CAPPluginCall, _ channel: Channel) throws -> (U
         guard ["github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"].contains(host), url.port == nil, verb == "GET" else { throw invalid }
         return (request, 2 << 20)
     case .custom:
-        guard url.query == nil, (verb == "GET" && url.path.hasSuffix("/models")) || (verb == "POST" && url.path.hasSuffix("/chat/completions")),
+        let models = verb == "GET" && url.path.hasSuffix("/models")
+        guard models || (verb == "POST" && url.path.hasSuffix("/chat/completions")),
               auth.isEmpty || (auth.hasPrefix("Bearer ") && auth.utf8.count <= 16391 && auth.rangeOfCharacter(from: .controlCharacters) == nil) else { throw invalid }
+        if let query = url.query {
+            let keys: Set<String> = ["page","offset","limit","cursor","after","after_id","pageToken","page_token","per_page","page_size"]
+            guard models, query.utf8.count <= 8192,
+                  let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems, !items.isEmpty,
+                  Set(items.map { $0.name }).count == items.count,
+                  items.allSatisfy({ keys.contains($0.name) && $0.value?.isEmpty == false }) else { throw invalid }
+        }
         if !auth.isEmpty { request.setValue(auth, forHTTPHeaderField: "Authorization") }
         if verb == "POST" {
             guard let body = call.getString("body"), body.count <= 150000 else { throw invalid }
             request.httpBody = Data(body.utf8)
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
-        return (request, 2 << 20)
+        return (request, models ? 8 << 20 : 2 << 20)
     case .nutstore:
         let dav = url.path.hasPrefix("/dav/") && ["OPTIONS","PROPFIND","MKCOL","GET","HEAD","PUT","DELETE"].contains(verb)
         let delta = ["/nsdav/delta","/nsdav/latestDeltaCursor"].contains(url.path) && verb == "POST"
@@ -95,7 +103,9 @@ private func fetch(_ plugin: LocalPlugin, _ call: CAPPluginCall, _ channel: Chan
                     bytes.append(byte)
                 }
                 if channel == .custom {
-                    call.resolve(["status": status,"data": String(decoding: bytes, as: UTF8.self)]); return
+                    var result: [String: Any] = ["status": status,"data": String(decoding: bytes, as: UTF8.self)]
+                    if request.httpMethod == "GET" { result["link"] = http.value(forHTTPHeaderField: "Link") }
+                    call.resolve(result); return
                 }
                 var headers: [String: String] = [:]
                 for name in ["Content-Type","Content-Length","ETag","Retry-After","Content-Range","Accept-Ranges","Link"] {

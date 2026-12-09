@@ -1,6 +1,7 @@
 import {checkpoint,assertVersion} from '../core/src/history.mjs';
 import {sha256HexSync,stableVersionJson} from '../core/legacy/version-integrity.js';
 import {renderMarkdown} from './rich-text.mjs';
+import {isFormalPassage} from './chat-chapters.mjs';
 import {validateMediaReceipt,MAX_IMPORT_FILES,MAX_TEXT_BYTES} from './media-contract.mjs';
 import {syncDocumentContent} from '../core/src/sync-notebook-merge.mjs';
 import {CLOUD_NOTEBOOK_LIMIT} from '../core/src/notebook-snapshot.mjs';
@@ -33,7 +34,7 @@ export function createMobileDocumentStore({storage}={}){
  }
  const document=(state,documentId,{allowCanvas=false}={})=>{
   id(documentId);const doc=state.documents[documentId];if(!doc||doc.canvas&&!allowCanvas)throw fail('请使用对应的文档或白板编辑入口');
-  if(doc.locked||doc.coreLocked||doc.readOnly||doc.deleted)throw fail('文档已锁定、只读或在回收站','DOCUMENT_LOCKED');return doc;
+  if(doc.locked||doc.coreLocked||doc.readOnly||doc.deleted||state.lockedDocuments?.includes(documentId))throw fail('文档已锁定、只读或在回收站','DOCUMENT_LOCKED');return doc;
  };
  async function mutate(key,request,kind,action){return serial(id(key),async()=>{
   id(request.operationId);const current=await load(key);if(!current.state)throw fail('笔记本不存在');
@@ -66,6 +67,43 @@ export function createMobileDocumentStore({storage}={}){
    const markdown=text(request.markdown??'');state.documents[request.documentId]={id:request.documentId,title:title(request.title),documentKind:'markdown',markdown,html:plainHtml(markdown)};
    // Desktop user-created documents do not implicitly create history.
   }),
+  writeChatChapters:(key,request)=>mutate(key,request,'write-chat-chapters',state=>{
+   const {documentId,appendFirst,chapters,operationId}=request;
+   if(typeof appendFirst!=='boolean'||!Array.isArray(chapters)||!chapters.length)throw fail('没有可写入的章节');
+   const anchor=documentId?state.documents[id(documentId)]:null;
+   if(documentId&&(!anchor||anchor.deleted))throw fail('原文档已移动到回收站或不存在');
+   if(appendFirst){
+    document(state,documentId);
+    if(state.mobileDrafts?.[documentId])throw fail('请先保存当前文档的草稿');
+   }
+   const documentIds=[];
+   for(const [index,chapter] of chapters.entries()){
+    const body=text(chapter.markdown);
+    if(!body.trim())throw fail('章节正文不能为空');
+    if(!isFormalPassage(body))throw fail('未识别到可写入的正式内容');
+    const append=appendFirst&&index===0;
+    const targetId=append?documentId:'note-'+hash([operationId,index]).slice(0,32);
+    if(append){
+     const previous=text(anchor.markdown);
+     checkpoint(state,targetId,{reason:'对话追加前'});
+     const oldHtml=anchor.html||anchor.coreRichText?.html;
+     anchor.markdown=text(previous+(previous?'\n\n':'')+body);
+     anchor.html=oldHtml&&oldHtml!==plainHtml(previous)?oldHtml+plainHtml(body):plainHtml(anchor.markdown);
+     delete anchor.coreRichText;
+    }else{
+     if(state.documents[targetId])throw fail('章节文档身份已存在','OPERATION_CONFLICT');
+     const name=title(chapter.title);
+     const doc={id:targetId,title:name,moduleId:'library',documentKind:'markdown',markdown:body,html:plainHtml(body)};
+     for(const field of ['coreFolderId','customFolderId','customFolderPath'])if(anchor&&Object.hasOwn(anchor,field))doc[field]=anchor[field];
+     state.documents[targetId]=doc;
+     state.moduleItems??={};
+     (state.moduleItems.library??=[]).push([targetId,name]);
+    }
+    checkpoint(state,targetId,{reason:append?'对话追加正文':'从对话新建章节'});
+    documentIds.push(targetId);
+   }
+   return {documentIds};
+  }),
   createWhiteboard:(key,request)=>mutate(key,request,'create-whiteboard',state=>{
    id(request.documentId);if(state.documents[request.documentId])throw fail('白板已经存在');
    state.documents[request.documentId]={id:request.documentId,title:title(request.title),documentKind:'whiteboard',markdown:'',html:'',canvas:{nodes:[],edges:[],viewport:{x:0,y:0,zoom:1}}};
@@ -82,6 +120,51 @@ export function createMobileDocumentStore({storage}={}){
    const start=doc.canvas.nodes.length;doc.canvas.nodes.push(...items.map((item,i)=>({...item,x:((start+i)%3)*340,y:Math.floor((start+i)/3)*260,width:300,height:220})));
    return checkpoint(state,request.documentId,{source:'user',operationType:'snapshot',reason:'手机导入素材'});
   }),
+  renameDocument:(key,request)=>mutate(key,request,'rename-document',state=>{
+   const doc=document(state,request.documentId,{allowCanvas:true});
+   checkpoint(state,request.documentId,{source:'user',operationType:'snapshot',reason:'修改名称前'});
+   doc.title=title(request.title);
+   return checkpoint(state,request.documentId,{source:'user',operationType:'snapshot',reason:'修改名称'});
+  }),
+  changeWhiteboardCard:(key,request)=>mutate(key,request,'whiteboard-card',state=>{
+   const {documentId,nodeId,action,targetId}=request;
+   const source=document(state,documentId,{allowCanvas:true}),canvas=source.canvas;
+   const index=canvas?.nodes.findIndex(node=>node.id===id(nodeId))??-1;
+   if(index<0)throw fail('卡片已不存在');
+   const node=canvas.nodes[index],snap=(docId,reason)=>checkpoint(state,docId,{source:'user',operationType:'snapshot',reason});
+   snap(documentId,'调整卡片前');
+   if(action==='rename')node.name=title(request.name);
+   else if(action==='reorder'){
+    const dest=canvas.nodes.findIndex(n=>n.id===id(targetId));
+    if(dest<0)throw fail('目标位置已变化');
+    const slots=canvas.nodes.map(({x,y})=>({x,y}));
+    canvas.nodes.splice(index,1);canvas.nodes.splice(dest,0,node);
+    for(let i=Math.min(index,dest);i<=Math.max(index,dest);i++)Object.assign(canvas.nodes[i],slots[i]);
+   }else if(action==='move'||action==='delete'){
+    if(action==='delete'&&request.confirmed!==true)throw fail('删除卡片需要确认');
+    const assets=(canvas.assets||[]).filter(a=>a.sourceNodeId===nodeId);
+    if(action==='move'){
+     const dest=document(state,targetId,{allowCanvas:true}).canvas;
+     if(!dest||dest===canvas||dest.nodes.some(n=>n.id===nodeId)||assets.some(a=>dest.assets?.some(b=>b.id===a.id)))throw fail('请选择其他兼容白板，目标卡片或素材身份不得重复');
+     snap(targetId,'移入卡片前');
+     const last=dest.nodes.at(-1);
+     dest.nodes.push({...node,x:last?(Number(last.x)||0)+(Number(last.width)||300)+40:0,y:Number(last?.y)||0});
+     if(assets.length)(dest.assets??=[]).push(...assets);
+     for(const a of assets)for(const field of ['coreAssetTrash','coreAssetCatalogRemoved']){
+      if(canvas[field]?.[a.id])(dest[field]??={})[a.id]=canvas[field][a.id];
+     }
+     const draft=canvas.coreGenerationDrafts?.[nodeId]??source.coreLegacyGenerationDrafts?.[nodeId];
+     if(draft)(dest.coreGenerationDrafts??={})[nodeId]=draft;
+     snap(targetId,'已移入卡片');
+    }
+    canvas.nodes.splice(index,1);canvas.edges=canvas.edges.filter(e=>e.fromNode!==nodeId&&e.toNode!==nodeId);
+    if(assets.length)canvas.assets=canvas.assets.filter(a=>a.sourceNodeId!==nodeId);
+    for(const a of assets)for(const field of ['coreAssetTrash','coreAssetCatalogRemoved'])if(canvas[field])delete canvas[field][a.id];
+    if(canvas.coreGenerationDrafts)delete canvas.coreGenerationDrafts[nodeId];
+    if(source.coreLegacyGenerationDrafts)delete source.coreLegacyGenerationDrafts[nodeId];
+   }else throw fail('未知卡片操作');
+   return snap(documentId,'已调整白板卡片');
+  }),
   saveWhiteboardText:(key,request)=>mutate(key,request,'whiteboard-text',state=>{
    const doc=document(state,request.documentId,{allowCanvas:true});
    if(!doc.canvas||!Array.isArray(doc.canvas.nodes))throw fail('目标不是兼容的白板');
@@ -94,6 +177,10 @@ export function createMobileDocumentStore({storage}={}){
   trashDocument:(key,request)=>mutate(key,request,'trash-document',state=>{
    const doc=document(state,request.documentId,{allowCanvas:true});if(request.confirmed!==true)throw fail('移入回收站需要确认','CONFIRMATION_REQUIRED');
    checkpoint(state,request.documentId,{source:'user',operationType:'snapshot',reason:'移入回收站前'});doc.deleted=true;doc.deletedAt=new Date().toISOString();
+  }),
+  restoreDocument:(key,request)=>mutate(key,request,'restore-document',state=>{
+   const doc=state.documents[id(request.documentId)];if(!doc?.deleted)throw fail('文件未在回收站');
+   delete doc.deleted;delete doc.deletedAt;
   }),
   checkpointForSync:(key,request)=>serial(id(key),async()=>{
    const current=await load(key);if(!current.state)throw fail('笔记本不存在');if(current.revision!==request.expectedRevision)throw fail('资料已变化，先保存当前内容再同步','WORKSPACE_STATE_CONFLICT');

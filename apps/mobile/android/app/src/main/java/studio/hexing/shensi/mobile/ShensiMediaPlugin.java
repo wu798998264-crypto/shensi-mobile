@@ -119,7 +119,7 @@ public class ShensiMediaPlugin extends ShensiLocalPlugin {
             String action=call.getString("action"),id=call.getString("id"),name,mime;
             File source=null;
             if(id!=null){
-                JSObject r=receipt(id);source=file(id);name=exportName(r.getString("name"),id);mime=r.getString("mime");
+                JSObject r=receipt(id);source=file(id);name=exportName(call.getString("name",r.getString("name")),id);mime=r.getString("mime");
             }else{
                 if(call.getString("text")==null)throw new Exception("没有可导出的内容");
                 name=exportName(call.getString("name"),"文档.txt");mime=name.endsWith(".canvas")?"application/json":"text/plain";

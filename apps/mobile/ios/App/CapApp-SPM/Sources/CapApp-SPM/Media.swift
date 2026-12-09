@@ -132,7 +132,7 @@ private struct ImportJob { var record: MediaRecord, dir: URL, offset = 0 }
                     let fm = FileManager.default
                     try fm.createDirectory(at: dir, withIntermediateDirectories: true)
                     let record = try call.getString("id").map { try self.load($0) }
-                    let name = record?.name ?? call.getString("name") ?? "文档.txt"
+                    let name = call.getString("name") ?? record?.name ?? "文档.txt"
                     let cleaned = name.components(separatedBy: CharacterSet(charactersIn:"/\\:").union(.controlCharacters)).joined(separator:"_")
                     let ext = (cleaned as NSString).pathExtension
                     let suffix = !ext.isEmpty && ext.utf8.count <= 12 ? "." + ext : ""

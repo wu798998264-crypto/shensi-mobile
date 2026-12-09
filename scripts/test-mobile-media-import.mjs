@@ -21,7 +21,9 @@ const node=row.state.documents.board.canvas.nodes[0];assert.deepEqual(await read
 const exportsReceived=[];transport.exportFile=async payload=>{exportsReceived.push(payload);return {cancelled:true};};
 for(const action of ['download','share']){
  assert((await importer.exportFile({action,node,state:row.state})).cancelled);
- assert.deepEqual(exportsReceived.at(-1),{action,id:node.localMedia.id});
+ assert.deepEqual(exportsReceived.at(-1),{action,id:node.localMedia.id,name:node.name});
+ await importer.exportFile({action,node:{...node,name:'山峰'},state:row.state});
+ assert.deepEqual(exportsReceived.at(-1),{action,id:node.localMedia.id,name:'山峰.png'});
  await importer.exportFile({action,name:'本章.md',text:'第一行\n第二行'});
  assert.deepEqual(exportsReceived.at(-1),{action,name:'本章.md',text:'第一行\n第二行'});
 }
@@ -36,4 +38,4 @@ await assert.rejects(docs.appendWhiteboardImports('book',{...request,operationId
 files=[new File([Buffer.from([255,254,0,1])],'invalid.txt')];await assert.rejects(upload());assert.equal((await docs.load('book')).revision,row.revision);pass('锁定、陈旧版本、无效UTF8拒绝；追加幂等，不覆盖原卡片或历史');
 const server=createServer((req,res)=>{media.serve(req,res,node.localMedia.id).catch(()=>{res.statusCode=400;res.end();});});await new Promise(r=>server.listen(0,'127.0.0.1',r));
 try{const url='http://127.0.0.1:'+server.address().port;const full=await fetch(url);assert.deepEqual(Buffer.from(await full.arrayBuffer()),large);const range=await fetch(url,{headers:{range:'bytes=10-99'}});assert.equal(range.status,206);assert.deepEqual(Buffer.from(await range.arrayBuffer()),large.subarray(10,100));assert.equal((await fetch(url,{headers:{range:'bytes=99999999-'}})).status,416);pass('实际HTTP媒体下载与Range分段一致，越界返回416，支持播放器拖动进度');}finally{server.closeAllConnections();await new Promise(r=>server.close(r));}
-await mkdir('docs/migration/evidence/mobile-whiteboard-upload-20261030',{recursive:true});await writeFile('docs/migration/evidence/mobile-whiteboard-upload-20261030/storage.json',JSON.stringify({passed:true,checks,productionData:false,testRoot:root},null,2));
+const evidenceDir=process.env.SHENSI_STORAGE_EVIDENCE||'docs/migration/evidence/mobile-whiteboard-upload-20261030';await mkdir(evidenceDir,{recursive:true});await writeFile(evidenceDir+'/storage.json',JSON.stringify({passed:true,checks,productionData:false,testRoot:root},null,2));

@@ -7,11 +7,18 @@ class ShensiViewController: CAPBridgeViewController {
     override func capacitorDidLoad() {
         super.capacitorDidLoad()
         registerShensiPlugins(on: bridge)
+        let back = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(backFromEdge(_:)))
+        back.edges = .left
+        bridge?.webView?.addGestureRecognizer(back)
 #if DEBUG && targetEnvironment(simulator)
         if ProcessInfo.processInfo.arguments.contains("--verify-local-library") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.verifyLocalLibrary(attempt: 0) }
         }
 #endif
+    }
+    @objc private func backFromEdge(_ gesture: UIScreenEdgePanGestureRecognizer) {
+        guard gesture.state == .ended, gesture.translation(in: view).x > 55 else { return }
+        bridge?.webView?.evaluateJavaScript("document.querySelector('#app')?.navigateBack?.()")
     }
 #if DEBUG && targetEnvironment(simulator)
     private func verifyLocalLibrary(attempt: Int) {

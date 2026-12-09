@@ -7,7 +7,7 @@ export function createNotebookAutoSync({metadata,identity,listLocal,syncNotebook
  const update=(id,change)=>{const task=mutating.then(async()=>metadata.set(key(id),change(await load(id))));mutating=task.catch(()=>{});return task;};
  const stopped=()=>Object.assign(Error('自动同步已暂停，原资料保留'),{code:'AUTO_SYNC_PAUSED'});
  async function status(){const id=await identity();if(!id)return {enabled:false,available:false};return {...await load(id),available:true,running:!!active};}
- async function configure(enabled){if(typeof enabled!=='boolean')throw Error('自动同步开关无效');epoch++;const id=await identity();if(!id)throw Error('请先连接账号');await update(id,value=>({...value,enabled,books:enabled?{}:value.books,updatedAt:now()}));return status();}
+ async function configure(enabled,expectedId){if(typeof enabled!=='boolean')throw Error('自动同步开关无效');epoch++;const id=await identity();if(!id)throw Error('请先连接账号');if(expectedId!==undefined&&id!==expectedId)throw stopped();await update(id,value=>({...value,enabled,books:enabled?{}:value.books,updatedAt:now()}));return status();}
  async function tick(){
   if(closed||active)return {skipped:true};
   // Install the lock before the first identity/vault await.

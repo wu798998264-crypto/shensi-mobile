@@ -1,8 +1,11 @@
 import {mountMobileAccountPanel} from './account-panel.js';
 import {mobileShellIcon} from './shell-icons.js';
+import {canStartMemberSpace} from '../../../packages/core/src/cloud-sync-status.mjs';
+import {CLOUD_NOTEBOOK_LIMIT} from '../../../packages/core/src/notebook-snapshot.mjs';
 import {createNutstoreNotice,openNutstoreConflicts} from '../../../packages/ui/nutstore-feedback.js';
 import {mountNotebookAutoSwitch,startNotebookAutoSync,notebookSyncScopeText} from '../../../packages/ui/notebook-auto-sync.js';
 const el=(tag,text)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e;};
+const menuRow=(label,icon,action)=>{const b=el('button');b.type='button';b.className='m7-menu-row';b.innerHTML=mobileShellIcon(icon);b.append(el('span',label));b.onclick=action;return b;};
 export function mountServicePanels(root,{account,nutstore,marketplace,cloud,documents,currentNotebook,canTransfer=()=>true,refreshWorkspace=async()=>{}}){
  const bar=el('nav');bar.className='service-tools';root.append(bar);
  root.stopAutoSync?.();
@@ -17,7 +20,6 @@ export function mountServicePanels(root,{account,nutstore,marketplace,cloud,docu
  button('账户设置',()=>mountMobileAccountPanel(dialog('神思账户'),account));
  button('坚果云',()=>{
   const {d,status,run}=dialog('坚果云同步'),menu=el('section'),detail=el('section');menu.className='m7-sync-menu';d.classList.add('native-nutstore');d.append(menu,detail);let connection={configured:false};
-  const menuRow=(label,icon,action)=>{const b=el('button');b.type='button';b.className='m7-menu-row';b.innerHTML=mobileShellIcon(icon);b.append(el('span',label));b.onclick=action;return b;};
   const note=()=>el('p',notebookSyncScopeText+' 完整快照上限64MiB，大库分块传输，两端需使用支持分块的新版；后台休眠后待再次打开应用继续。');
   function transfers(){
    const upload=menuRow('上传当前笔记本','refresh',()=>run(async()=>{if(!canTransfer())throw Error('请先保存当前编辑');const id=currentNotebook();if(!id)throw Error('请先选择笔记本');const result=await nutstore.uploadNotebook(id);status.textContent=result.unchanged?'本地与云端内容一致':'上传完成，已下载回读并核对摘要';})),refresh=menuRow('查看云端版本','check',()=>run(async()=>{const result=await nutstore.listNotebooks();list.replaceChildren();for(const entry of result.items){const row=el('section'),download=el('button','下载并核对版本');row.className='service-row';row.append(el('strong',entry.logicalPath.replace(/^notebooks\//,'')),el('small',(entry.conflicted?'并发版本 · ':'')+entry.updatedAt),download);download.onclick=()=>run(async()=>{if(!canTransfer())throw Error('请先保存当前编辑');await nutstore.downloadNotebook(entry);await refreshWorkspace();status.textContent='下载完成，正文与历史已保存回读；原资料保留';});list.append(row);}status.textContent=result.items.length?'请选择需要下载的版本':'双端快照目录暂无笔记本';})),list=el('section');
@@ -31,11 +33,68 @@ export function mountServicePanels(root,{account,nutstore,marketplace,cloud,docu
   run(async()=>show(await nutstore.status()));
  });
  if(cloud)button('官方云端同步',()=>{
-  const {d,status,run}=dialog('官方云端同步'),info=el('p'),list=el('section'),refresh=el('button','刷新云空间'),allocate=el('button','开通已授权空间'),upload=el('button','上传当前笔记本');
-  const conflicts=el('button','处理同步冲突');conflicts.onclick=()=>openNutstoreConflicts({owner:root,title:'官方云同步冲突处理',api:(action,body)=>cloud[action](body),changed:refreshWorkspace,canResolve:canTransfer});d.append(info,refresh,allocate,upload,conflicts,el('p',notebookSyncScopeText),list);
-  mountNotebookAutoSwitch(d,{status:cloud.autoStatus,configure:cloud.setAutomaticSync,onError:e=>status.textContent=e.message});
-  async function load(){const state=await cloud.status();info.textContent='空间上限 '+(state.quotaBytes/1e9)+' GB · '+(state.spaces?.[0]?.usedBytes||0)+' 字节已用';allocate.hidden=!state.permissions.allocate||state.spaces.length>0;upload.disabled=!state.permissions.upload;status.textContent=state.syncEnabled?'已连接官方云空间':({space_required:'账号已授权，请开通空间',personal_trial_not_allowed:'当前账号不在个人试用名单',membership_required:'需要有效会员',storage_unavailable:'云端存储暂不可用'}[state.reason]||state.reason);list.replaceChildren();if(!state.permissions.queryFiles)return;const result=await cloud.list();if(!result.items.length)list.append(el('p','云空间暂无文件'));for(const file of result.items){const row=el('section'),name=el('strong',file.name),desc=el('small',file.kind+' · '+file.bytes+' 字节'),download=el('button','下载并核对版本');row.className='service-row';download.disabled=file.kind!=='index'||file.bytes>8*1024*1024;download.onclick=()=>run(async()=>{if(!canTransfer())throw Error('请先保存当前编辑');const result=await cloud.download(file,p=>{status.textContent='下载 '+Math.round(p.bytes/Math.max(1,p.total)*100)+'%';});await refreshWorkspace();status.textContent=result.copy?'已保留原文和完整历史':'笔记本已下载并回读核对';});row.append(name,desc,download);list.append(row);}if(result.nextAfter)list.append(el('p','当前显示前100项，更多文件请使用桌面端查看。'));}
-  refresh.onclick=()=>run(load);allocate.onclick=()=>run(async()=>{await cloud.allocate();await load();});upload.onclick=()=>run(async()=>{if(!canTransfer())throw Error('请先保存当前编辑');const id=currentNotebook();if(!id)throw Error('请先选择笔记本');const r=await cloud.upload(id,p=>{status.textContent='上传 '+Math.round(p.bytes/Math.max(1,p.total)*100)+'%';});await load();status.textContent=r.conflict?'云端版本已变化，请打开冲突处理':'上传完成，云端已确认保存';});run(load);
+  const {d,status,run}=dialog('官方云端同步'),info=el('p'),menu=el('section'),detail=el('section'),list=el('section');
+  d.classList.add('native-cloud');menu.className='m7-sync-menu';d.append(menu,detail);
+  const conflicts=()=>openNutstoreConflicts({owner:root,title:'官方云同步冲突处理',api:(action,body)=>withAccess(()=>cloud[action](body)),changed:refreshWorkspace,canResolve:canTransfer});
+  const note=()=>el('p',notebookSyncScopeText);
+  let state;
+  async function withAccess(operation){
+   try{return await operation();}catch(error){
+    if(error.status===401||['LOGIN_REQUIRED','CLOUD_SYNC_LOGIN_REQUIRED','CLOUD_SYNC_ACCOUNT_CHANGED','CLOUD_SYNC_PERMISSION_REQUIRED','CLOUD_SYNC_MEMBERSHIP_REQUIRED'].includes(error.code)){
+     state=null;renderMenu();detail.replaceChildren();list.replaceChildren();status.textContent=error.message;
+    }
+    throw error;
+   }
+  }
+  function renderMenu(){
+   const member=state?.member===true,permissions=state?.permissions||{},canRead=!!(permissions.queryFiles&&permissions.download);
+   const entries=[
+    ['连接状态','cloud',()=>{detail.replaceChildren(info,note());},true],
+    ['笔记本上传与下载','refresh',transfers,permissions.queryFiles||canStartMemberSpace(state)],
+    ['查看并处理冲突','check',conflicts,canRead&&permissions.upload],
+    ['自动同步','clock',()=>{detail.replaceChildren(note());mountNotebookAutoSwitch(detail,{status:cloud.autoStatus,configure:value=>withAccess(()=>cloud.setAutomaticSync(value)),onError:e=>status.textContent=e.message});},canRead&&permissions.upload],
+    ['刷新云空间','refresh',()=>run(load),true]
+   ];
+   menu.replaceChildren(...entries.map(([label,icon,action,allowed])=>{const b=menuRow(label,icon,action);b.disabled=!member||!allowed;return b;}));
+  }
+  function transfers(){
+   const upload=menuRow('上传当前笔记本','upload',()=>run(async()=>{
+    if(!canTransfer())throw Error('请先保存当前编辑');const id=currentNotebook();if(!id)throw Error('请先选择笔记本');
+    const r=await withAccess(()=>cloud.upload(id,p=>{status.textContent='上传 '+Math.round(p.bytes/Math.max(1,p.total)*100)+'%';}));
+    await load();if(state?.member)status.textContent=r.conflict?'云端版本已变化，请打开冲突处理':'上传完成，云端已确认保存';
+   }));
+   const firstUpload=canStartMemberSpace(state);upload.disabled=state.permissions.upload!==true&&!firstUpload;
+   const view=menuRow('查看云端版本','folderOpen',()=>run(async()=>{
+    const result=await withAccess(()=>cloud.list());list.replaceChildren();status.textContent='';
+    for(const file of result.items){
+     const row=el('section'),name=el('strong',file.name),download=el('button','下载并核对版本');
+     row.className='service-row';name.dataset.userContent='';download.disabled=file.kind!=='index'||file.bytes>CLOUD_NOTEBOOK_LIMIT||state.permissions.download!==true;
+     download.onclick=()=>run(async()=>{
+      if(!canTransfer())throw Error('请先保存当前编辑');
+      const result=await withAccess(()=>cloud.download(file,p=>{status.textContent='下载 '+Math.round(p.bytes/Math.max(1,p.total)*100)+'%';}));
+      await refreshWorkspace();status.textContent=result.copy?'已保留原文和完整历史':'笔记本已下载并回读核对';
+     });
+     row.append(name,el('small',file.kind+' · '+file.bytes+' 字节'),download);list.append(row);
+    }
+    if(!result.items.length)list.append(el('p','云空间暂无文件'));
+   }));
+   view.disabled=state.permissions.queryFiles!==true;
+   detail.replaceChildren(upload,view,list);
+  }
+  async function load(){
+   state=null;renderMenu();detail.replaceChildren();list.replaceChildren();
+   const who=await account.status();
+   if(!who.user?.id||who.status==='signed_out'){status.textContent='请先登录神思账号';return;}
+   state=await cloud.status();
+   if(state.member!==true){status.textContent=state.reason==='login_required'?'请先登录神思账号':'需要有效会员';return;}
+   info.textContent='空间上限 '+(state.quotaBytes/1e9)+' GB · '+(state.spaces?.[0]?.usedBytes||0)+' 字节已用';
+   status.textContent=state.syncEnabled?'已连接官方云空间':(canStartMemberSpace(state)?'首次上传时将创建会员云空间。':'云端存储暂不可用');
+   renderMenu();
+  }
+  const resume=()=>{if(!document.hidden&&d.open)run(load);};
+  document.addEventListener('visibilitychange',resume);
+  d.addEventListener('close',()=>document.removeEventListener('visibilitychange',resume),{once:true});
+  run(load);
  });
  button('手机插件广场',()=>{
   const {d,status,run}=dialog('手机插件广场'),installed=el('section'),online=el('section'),refresh=el('button','刷新手机广场');d.append(el('p','仅安装经签名校验的文档模板，不运行远程脚本。'),refresh,installed,online);

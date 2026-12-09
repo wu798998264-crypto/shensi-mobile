@@ -62,13 +62,13 @@ jobs:
           xcodebuild -scheme App -project App.xcodeproj -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/ios-device" CODE_SIGNING_ALLOWED=NO build > "$RUNNER_TEMP/device-build.log" || { grep -E '(error:|fatal error:)' "$RUNNER_TEMP/device-build.log"; exit 1; }
           app="$RUNNER_TEMP/ios-device/Build/Products/Release-iphoneos/App.app"
           test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")" = studio.hexing.shensi.mobile
-          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$app/Info.plist")" = 14
-          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Info.plist")" = 0.0.14
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$app/Info.plist")" = 15
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Info.plist")" = 0.0.15
           lipo "$app/App" -verify_arch arm64
           xcrun vtool -show-build "$app/App" | grep -E 'platform IOS$'
           mkdir -p "$RUNNER_TEMP/shensi-iphone" "$RUNNER_TEMP/unsigned/Payload"
           ditto "$app" "$RUNNER_TEMP/unsigned/Payload/App.app"
-          (cd "$RUNNER_TEMP/unsigned" && ditto -c -k --keepParent Payload "$RUNNER_TEMP/shensi-iphone/Shensi-0.0.14-Unsigned.ipa")
+          (cd "$RUNNER_TEMP/unsigned" && ditto -c -k --keepParent Payload "$RUNNER_TEMP/shensi-iphone/Shensi-0.0.15-Unsigned.ipa")
       - name: Export signed Ad Hoc installer
         env:
           IOS_DISTRIBUTION_P12_BASE64: ${{ secrets.IOS_DISTRIBUTION_P12_BASE64 }}
@@ -83,7 +83,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: shensi-iphone-14
+          name: shensi-iphone-15
           path: |
             ${{ runner.temp }}/iphone-*.png
             ${{ runner.temp }}/iphone-crash.ips
